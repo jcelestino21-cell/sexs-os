@@ -2761,16 +2761,24 @@ router.post('/api/admin/stock-in', requireAuth(async (req, res) => {
       // stockIntents.executeCompraEstoque). Produto criado já nasce com os dois.
       const explicitCost = Number(item.unit_cost_cents) > 0;
       let repriced = false;
+      // Regra da CEO (26/11): o custo de compra no cadastro NUNCA diminui — compra mais
+      // barata não puxa o preço lá pra baixo. O LOTE grava o custo real da compra
+      // (história honesta); o cadastro e o reprice usam o maior entre atual e novo.
+      let effectiveCost = costCents;
+      if (product.last_purchase_cost_cents && product.last_purchase_cost_cents > effectiveCost) {
+        effectiveCost = product.last_purchase_cost_cents;
+      }
       if (explicitCost) {
-        db.prepare('UPDATE products SET last_purchase_cost_cents = ? WHERE id = ?').run(costCents, product.id);
+        db.prepare('UPDATE products SET last_purchase_cost_cents = ? WHERE id = ?').run(effectiveCost, product.id);
         if (item.reprice && !created) {
-          const pricing = simulatePricing(costCents, rule);
+          const pricing = simulatePricing(effectiveCost, rule);
           db.prepare('UPDATE products SET min_price_cents = ?, ideal_price_cents = ?, promo_price_cents = ? WHERE id = ?')
             .run(pricing.min_price_cents, pricing.current_price_cents, pricing.premium_price_cents, product.id);
           repriced = true;
         }
       }
       results.push({ product_id: product.id, name: product.name, created, qty, unit_cost_cents: costCents,
+                     custo_cadastro_apos: effectiveCost, custo_clampado: effectiveCost !== costCents,
                      lot_id: lotInfo.lastInsertRowid, balance_before: bal, balance_after: bal + qty,
                      cost_updated: explicitCost, repriced });
     }
@@ -2782,6 +2790,42 @@ router.post('/api/admin/stock-in', requireAuth(async (req, res) => {
 }, { roles: ['ceo'] }));
 
 // ADMIN: Bulk add products with cost and quantity
+
+// ADMIN: correção avulsa de custo de compra (regra 26/11 embutida: só aumenta, salvo
+// force:true — para quando o registro estava mesmo ERRADO e precisa cair). Não mexe em
+// estoque nem em lote: é só o número do cadastro (+reprice opcional). Auditada.
+router.post('/api/admin/update-product-cost', requireAuth(async (req, res) => {
+  try {
+    const body = await readJsonBody(req);
+    const updates = Array.isArray(body) ? body : body.updates;
+    if (!Array.isArray(updates) || !updates.length) return sendJson(res, 400, { error: 'updates deve ser um array não vazio' });
+    const { simulatePricing } = require('./src/pricing');
+    const rule = proposalService.getActivePricingRule();
+    const results = [];
+    for (const u of updates) {
+      const pid = Number(u.product_id);
+      const cents = Math.trunc(Number(u.unit_cost_cents));
+      const product = db.prepare('SELECT * FROM products WHERE id = ?').get(pid);
+      if (!product) { results.push({ product_id: pid, ok: false, error: 'não encontrado' }); continue; }
+      if (!Number.isFinite(cents) || cents <= 0) { results.push({ product_id: pid, ok: false, error: 'custo inválido' }); continue; }
+      const prev = product.last_purchase_cost_cents || 0;
+      let applied = cents;
+      if (prev > cents && !u.force) applied = prev;
+      db.prepare('UPDATE products SET last_purchase_cost_cents = ? WHERE id = ?').run(applied, pid);
+      let repriced = false;
+      if (u.reprice && applied) {
+        const pricing = simulatePricing(applied, rule);
+        db.prepare('UPDATE products SET min_price_cents = ?, ideal_price_cents = ?, promo_price_cents = ? WHERE id = ?')
+          .run(pricing.min_price_cents, pricing.current_price_cents, pricing.premium_price_cents, pid);
+        repriced = true;
+      }
+      logAudit({ actorUserId: req.user.id, actorLabel: 'CEO', action: 'product.cost_updated', entityType: 'product', entityId: pid,
+        details: { prev_cents: prev, requested_cents: cents, applied_cents: applied, clamped: applied !== cents, force: !!u.force, repriced, note: u.note || null } });
+      results.push({ product_id: pid, name: product.name, ok: true, prev_cents: prev, requested_cents: cents, applied_cents: applied, clamped: applied !== cents, repriced });
+    }
+    sendJson(res, 200, { ok: true, results });
+  } catch (e) { sendJson(res, 500, { error: e.message }); }
+}, { roles: ['ceo'] }));
 
 // ADMIN: Fix a closed kit's item counts (correct sold vs returned)
 router.post('/api/admin/fix-closed-kit', requireAuth(async (req, res) => {
