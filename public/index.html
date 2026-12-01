@@ -2886,6 +2886,7 @@ async function renderStock() {
         var totalOwned = avail + reserved;
         var physical = p.physical_balance || 0;
         var profitLines = COMS.map(function(pc, i){ return '<span style="color:' + chipColor(pc) + ';font-size:' + (i === 0 ? '13px' : '11px') + '">' + f(calcProfit(cost, pc)) + '</span>'; }).join('<br>');
+        var profitTotals = COMS.map(function(pc, i){ return '<span style="color:' + chipColor(pc) + ';font-size:' + (i === 0 ? '13px' : '11px') + '">' + f(Math.round(calcProfit(cost, pc) * totalOwned)) + '</span>'; }).join('<br>');
         var lowStock = avail <= (p.low_stock_threshold || 2);
         
         tableHtml += '<tr' + (lowStock && reserved === 0 ? ' style="background:rgba(212,113,122,.08)"' : '') + '>' +
@@ -2897,7 +2898,7 @@ async function renderStock() {
           '<td style="text-align:right;color:var(--t2)">' + f(cost) + '</td>' +
           '<td style="text-align:right;color:var(--ac);font-weight:700;font-size:14px">' + f(sale) + '</td>' +
           '<td style="text-align:right">' + profitLines + '</td>' +
-          '<td style="text-align:right;font-weight:700"><span style="color:#ffa500">' + f(profit30 * totalOwned) + '</span><br><span style="color:#4ade80;font-size:11px">' + f(profit25 * totalOwned) + '</span></td>' +
+          '<td style="text-align:right;font-weight:700">' + profitTotals + '</td>' +
           '</tr>';
       });
     });
@@ -2915,7 +2916,7 @@ async function renderStock() {
         '<th style="text-align:right">💰 Compra</th>' +
         '<th style="text-align:right;color:var(--ac)">🏷️ Venda Sugerida</th>' +
         '<th style="text-align:right">📈 Lucro/un<br><span style="font-size:8px;font-weight:400;text-transform:none">' + COMS.map(function(pc, i){ return (i === 0 ? '🟠 ' : '🟢 ') + Math.round(pc*100) + '%'; }).join(' · ') + '</span></th>' +
-        '<th style="text-align:right">💵 Lucro Total<br><span style="font-size:8px;font-weight:400;text-transform:none">🟠 30% · 🟢 25%</span></th>' +
+        '<th style="text-align:right">💵 Lucro Total<br><span style="font-size:8px;font-weight:400;text-transform:none">' + COMS.map(function(pc, i){ return (i === 0 ? '🟠 ' : '🟢 ') + Math.round(pc*100) + '%'; }).join(' · ') + '</span></th>' +
       '</tr>' +
       tableHtml + '</table></div></div>' +
       '<div class="panel"><div class="st" style="margin-top:0">📋 Últimas Movimentações</div>' +
