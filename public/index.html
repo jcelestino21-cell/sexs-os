@@ -2788,12 +2788,19 @@ async function renderStock() {
   var v = $('#v-stock'); if(!v) return;
   v.innerHTML = '<div class="panel"><div class="empty">Carregando...</div></div>';
   try {
-    var [prodData, movData] = await Promise.all([api('/api/products'), api('/api/stock-movements')]);
+    var [prodData, movData, resData] = await Promise.all([api('/api/products'), api('/api/stock-movements'), api('/api/resellers').catch(function(){ return { resellers: [] }; })]);
     var f = function(c) { return c ? 'R$ ' + (c/100).toFixed(2) : '—'; };
     
-    // Comissões das revendedoras
-    var COM30 = 0.30; // Yasmin, Flavia
-    var COM25 = 0.25; // Larissa, Taina, Luana, Gizelle
+    // Comissões das revendedoras — lidas do cadastro real (era lista fixa no código)
+    var revendas = (resData && resData.resellers ? resData.resellers : []).filter(function(r){ return (r.status || 'ativa') === 'ativa'; });
+    var COMS = [];
+    revendas.forEach(function(r){ var pc = Math.round((Number(r.commission_pct) || 0.25) * 100) / 100; if (COMS.indexOf(pc) === -1) COMS.push(pc); });
+    COMS.sort(function(a,b){ return b - a; });
+    if (!COMS.length) COMS = [0.30, 0.25];
+    var pctOf = function(r){ return Math.round((Number(r.commission_pct) || 0.25) * 100); };
+    var chipColor = function(pc){ return pc === COMS[0] ? '#ffa500' : '#4ade80'; };
+    var COM30 = COMS[0];
+    var COM25 = COMS[COMS.length - 1];
     
     // Calcular preço sugerido: custo ÷ (1 - maior_comissão - margem_desejada)
     // Com 30% comissão e margem de 20%: preço = custo ÷ 0.50 = custo ×2 → muito baixo
@@ -2839,27 +2846,22 @@ async function renderStock() {
       '</div>' +
     '</div>';
     
-    // Revendedoras info
+    // Revendedoras info — chips dinâmicos: refletem novas, inativadas e % editados
+    var chipsHtml = revendas.length ? revendas.map(function(r){
+      return '<span style="background:var(--acs);color:' + chipColor(pctOf(r)/100) + ';padding:4px 12px;border-radius:20px;font-size:12px"><b>' + esc(r.name) + '</b> ' + pctOf(r) + '%</span>';
+    }).join('') : '<span style="color:var(--t3);font-size:12px">Nenhuma revendedora ativa — cadastre em Revendedoras.</span>';
     var resellersHtml = '<div style="background:var(--p2);padding:14px;border-radius:var(--r2);border:1px solid var(--bd);margin-bottom:16px">' +
       '<div style="font-size:10px;color:var(--t3);text-transform:uppercase;letter-spacing:1px;margin-bottom:8px">👩‍💼 Revendedoras e Comissões</div>' +
-      '<div style="display:flex;flex-wrap:wrap;gap:8px">' +
-        '<span style="background:var(--acs);color:#ffa500;padding:4px 12px;border-radius:20px;font-size:12px"><b>Yasmin</b> 30%</span>' +
-        '<span style="background:var(--acs);color:#ffa500;padding:4px 12px;border-radius:20px;font-size:12px"><b>Flavia</b> 30%</span>' +
-        '<span style="background:var(--acs);color:#4ade80;padding:4px 12px;border-radius:20px;font-size:12px"><b>Larissa</b> 25%</span>' +
-        '<span style="background:var(--acs);color:#4ade80;padding:4px 12px;border-radius:20px;font-size:12px"><b>Taina</b> 25%</span>' +
-        '<span style="background:var(--acs);color:#4ade80;padding:4px 12px;border-radius:20px;font-size:12px"><b>Luana</b> 25%</span>' +
-        '<span style="background:var(--acs);color:#4ade80;padding:4px 12px;border-radius:20px;font-size:12px"><b>Gizelle</b> 25%</span>' +
-      '</div>' +
+      '<div style="display:flex;flex-wrap:wrap;gap:8px">' + chipsHtml + '</div>' +
     '</div>';
-    
+
     // Legenda
     var legendHtml = '<div style="margin-bottom:12px;font-size:11px;color:var(--t3);line-height:1.8">' +
       '<b>Disponível</b> = estoque livre no armazém · ' +
       '<b style="color:#ffa500">Reservado</b> = itens com revendedoras (em kits ativos, só dá baixa após fechamento) · ' +
       '<b>Compra</b> = valor pago (nota fiscal) · ' +
       '<b style="color:var(--ac)">Venda Sugerida</b> = preço mínimo sem prejuízo (custo ×3) · ' +
-      '<b style="color:#ffa500">Lucro/un 30%</b> = Yasmin/Flavia · ' +
-      '<b style="color:#4ade80">Lucro/un 25%</b> = Larissa/Taina/Luana/Gizelle (por unidade)' +
+      COMS.map(function(pc, i){ var names = revendas.filter(function(r){ return pctOf(r) === Math.round(pc*100); }).map(function(r){ return esc(r.name); }); return '<b style="color:' + chipColor(pc) + '">Lucro/un ' + Math.round(pc*100) + '%</b>' + (names.length ? ' = ' + names.join('/') : ''); }).join(' · ') + ' (por unidade)' +
       (totalReserved > 0 ? '<br>⚠️ <b style="color:#ffa500">' + totalReserved + ' itens reservados</b> com revendedoras — só dar baixa após fechamento do kit.' : '') +
     '</div>';
     
@@ -2883,10 +2885,7 @@ async function renderStock() {
         var reserved = p.reserved || 0;
         var totalOwned = avail + reserved;
         var physical = p.physical_balance || 0;
-        var comm30 = Math.round(sale * COM30);
-        var comm25 = Math.round(sale * COM25);
-        var profit30 = sale - comm30 - cost;
-        var profit25 = sale - comm25 - cost;
+        var profitLines = COMS.map(function(pc, i){ return '<span style="color:' + chipColor(pc) + ';font-size:' + (i === 0 ? '13px' : '11px') + '">' + f(calcProfit(cost, pc)) + '</span>'; }).join('<br>');
         var lowStock = avail <= (p.low_stock_threshold || 2);
         
         tableHtml += '<tr' + (lowStock && reserved === 0 ? ' style="background:rgba(212,113,122,.08)"' : '') + '>' +
@@ -2897,7 +2896,7 @@ async function renderStock() {
           '<td style="text-align:center"><input type="number" class="stock-edit-input" data-original="' + avail + '" data-product-id="' + p.id + '" onchange="updateStockChange(' + p.id + ', this.value)" style="display:none;width:80px" /></td>' +
           '<td style="text-align:right;color:var(--t2)">' + f(cost) + '</td>' +
           '<td style="text-align:right;color:var(--ac);font-weight:700;font-size:14px">' + f(sale) + '</td>' +
-          '<td style="text-align:right"><span style="color:#ffa500">' + f(profit30) + '</span><br><span style="color:#4ade80;font-size:11px">' + f(profit25) + '</span></td>' +
+          '<td style="text-align:right">' + profitLines + '</td>' +
           '<td style="text-align:right;font-weight:700"><span style="color:#ffa500">' + f(profit30 * totalOwned) + '</span><br><span style="color:#4ade80;font-size:11px">' + f(profit25 * totalOwned) + '</span></td>' +
           '</tr>';
       });
@@ -2915,7 +2914,7 @@ async function renderStock() {
         '<th style="text-align:center">✏️ Editar</th>' +
         '<th style="text-align:right">💰 Compra</th>' +
         '<th style="text-align:right;color:var(--ac)">🏷️ Venda Sugerida</th>' +
-        '<th style="text-align:right">📈 Lucro/un<br><span style="font-size:8px;font-weight:400;text-transform:none">🟠 30% · 🟢 25%</span></th>' +
+        '<th style="text-align:right">📈 Lucro/un<br><span style="font-size:8px;font-weight:400;text-transform:none">' + COMS.map(function(pc, i){ return (i === 0 ? '🟠 ' : '🟢 ') + Math.round(pc*100) + '%'; }).join(' · ') + '</span></th>' +
         '<th style="text-align:right">💵 Lucro Total<br><span style="font-size:8px;font-weight:400;text-transform:none">🟠 30% · 🟢 25%</span></th>' +
       '</tr>' +
       tableHtml + '</table></div></div>' +
