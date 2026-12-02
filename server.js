@@ -4024,9 +4024,9 @@ router.post('/api/admin/product-image', requireAuth(async (req, res) => {
   } catch (e) { sendJson(res, 400, { error: e.message }); }
 }, { roles: ['ceo'] }));
 
-router.get('/api/product-image/:id', (req, res) => {
+router.get('/api/product-image/:id', (req, res, params) => {
   try {
-    const r = db.prepare('SELECT mime, data_base64 FROM product_images WHERE product_id = ?').get(Number(req.params.id));
+    const r = db.prepare('SELECT mime, data_base64 FROM product_images WHERE product_id = ?').get(Number((params || req.params || {}).id));
     if (!r) { res.writeHead(404, { 'Content-Type': 'application/json' }); return res.end('{\"error\":\"sem imagem para este produto\"}'); }
     const buf = Buffer.from(r.data_base64, 'base64');
     res.writeHead(200, { 'Content-Type': r.mime, 'Content-Length': buf.length, 'Cache-Control': 'public, max-age=86400, immutable' });
