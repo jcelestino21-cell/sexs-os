@@ -39,6 +39,15 @@ const { hasCapability, capabilitiesFor } = require('./src/authorization');
 const notificationService = require('./src/notificationService');
 
 // Despesas fixas recorrentes cadastradas pela CEO.
+// 🖼️ Imagens próprias do catálogo: o cadastro só guardava photo_url (link quente do
+// fornecedor — que quebra quando o site deles muda) e o Render apaga o disco a cada deploy.
+// Os arquivos enviados pela CEO (fotos de Instagram da equipe de marketing, fotos reais)
+// vivem aqui, em base64 no SQLite, e são servidos por GET /api/product-image/:id.
+db.exec(`CREATE TABLE IF NOT EXISTS product_images (
+  product_id INTEGER PRIMARY KEY REFERENCES products(id),
+  mime TEXT NOT NULL, data_base64 TEXT NOT NULL, bytes INTEGER NOT NULL,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+)`);
 db.exec(`CREATE TABLE IF NOT EXISTS fixed_expenses (
   id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, amount_cents INTEGER NOT NULL,
   due_day INTEGER NOT NULL CHECK(due_day BETWEEN 1 AND 31), active INTEGER NOT NULL DEFAULT 1,
@@ -3970,6 +3979,60 @@ router.get('/api/portal/commission-history', requireReseller((req, res) => {
     sendJson(res, 500, { error: e.message });
   }
 }));
+
+// 🖼️ CEO: grava (ou limpa) a imagem própria de um produto. O base64 pode vir puro ou
+// como data URI; o GET correspondente é PÚBLICO porque o catálogo (catalogo.html) é uma
+// página aberta e <img> não envia Authorization.
+router.post('/api/admin/product-image', requireAuth(async (req, res) => {
+  try {
+    const b = await readJsonBody(req, 4e6);
+    const pid = Number(b.product_id);
+    if (!pid) return sendJson(res, 400, { error: 'product_id é obrigatório' });
+    const prod = db.prepare('SELECT id, name FROM products WHERE id = ?').get(pid);
+    if (!prod) return sendJson(res, 404, { error: 'Produto não encontrado' });
+    const rawIn = String(b.image_base64 == null ? '' : b.image_base64).trim();
+    if (!rawIn) {
+      db.prepare('DELETE FROM product_images WHERE product_id = ?').run(pid);
+      db.prepare('UPDATE products SET photo_url = NULL WHERE id = ?').run(pid);
+      logAudit({ actorUserId: req.user.id, actorLabel: 'CEO', action: 'product.image_cleared', entityType: 'product', entityId: pid,
+                 details: { name: prod.name } });
+      return sendJson(res, 200, { ok: true, cleared: true, product_id: pid });
+    }
+    let data = rawIn;
+    let mime = 'image/jpeg';
+    const m = data.match(/^data:([a-z0-9.+-]+\/[a-z0-9.+-]+);base64,/i);
+    if (m) { mime = m[1].toLowerCase(); data = data.slice(m[0].length); }
+    data = data.replace(/\s+/g, '');
+    const buf = Buffer.from(data, 'base64');
+    if (!buf.length) return sendJson(res, 400, { error: 'base64 inválido' });
+    if (buf.length > 1500000) return sendJson(res, 400, { error: 'imagem acima de 1,5MB — redimensione antes (o limite protege o payload do catálogo)' });
+    const hex = buf.subarray(0, 12).toString('hex');
+    const isJpg = hex.startsWith('ffd8ff'), isPng = hex.startsWith('89504e47');
+    const isWebp = buf.subarray(0, 4).toString('latin1') === 'RIFF' && buf.subarray(8, 12).toString('latin1') === 'WEBP';
+    if (!isJpg && !isPng && !isWebp) return sendJson(res, 400, { error: 'formato não suportado — use JPEG, PNG ou WebP' });
+    mime = isPng ? 'image/png' : isWebp ? 'image/webp' : 'image/jpeg';
+    db.prepare(`INSERT INTO product_images (product_id, mime, data_base64, bytes, updated_at)
+                VALUES (?, ?, ?, ?, datetime('now'))
+                ON CONFLICT(product_id) DO UPDATE SET mime = excluded.mime, data_base64 = excluded.data_base64,
+                  bytes = excluded.bytes, updated_at = excluded.updated_at`)
+      .run(pid, mime, data, buf.length);
+    const photoUrl = '/api/product-image/' + pid;
+    if (b.set_photo !== false) db.prepare('UPDATE products SET photo_url = ? WHERE id = ?').run(photoUrl, pid);
+    logAudit({ actorUserId: req.user.id, actorLabel: 'CEO', action: 'product.image_updated', entityType: 'product', entityId: pid,
+               details: { name: prod.name, bytes: buf.length, mime, photo_url: b.set_photo === false ? null : photoUrl } });
+    sendJson(res, 200, { ok: true, product_id: pid, bytes: buf.length, mime, photo_url: b.set_photo === false ? null : photoUrl });
+  } catch (e) { sendJson(res, 400, { error: e.message }); }
+}, { roles: ['ceo'] }));
+
+router.get('/api/product-image/:id', (req, res) => {
+  try {
+    const r = db.prepare('SELECT mime, data_base64 FROM product_images WHERE product_id = ?').get(Number(req.params.id));
+    if (!r) { res.writeHead(404, { 'Content-Type': 'application/json' }); return res.end('{\"error\":\"sem imagem para este produto\"}'); }
+    const buf = Buffer.from(r.data_base64, 'base64');
+    res.writeHead(200, { 'Content-Type': r.mime, 'Content-Length': buf.length, 'Cache-Control': 'public, max-age=86400, immutable' });
+    res.end(buf);
+  } catch (e) { try { res.writeHead(500, { 'Content-Type': 'application/json' }); res.end('{\"error\":\"falha ao servir imagem\"}'); } catch (_) {} }
+});
 
 // TEMP: Corrigir estrutura da tabela commission_payments
 
