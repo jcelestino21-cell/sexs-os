@@ -2139,6 +2139,42 @@ async function renderFinancial() {
 
     var lucroBruto = s.lucro_bruto_cents || 0;
     var lucroLiquido = s.lucro_liquido_cents || 0;
+
+    // 🧮 A leitura da CEO — "no acerto, o que é giro e o que é lucro?"
+    // Giro = custo das mercadorias que venderam: esse dinheiro TEM que virar produto de novo.
+    // Lucro = o que sobra depois do giro e das perdas (comissão já saiu antes de chegar aqui).
+    var recebidoAcerto = faturado - comissaoGerada;
+    var giroCents = s.custo_mercadorias_vendidas_cents || 0;
+    var perdasCents = s.perdas_danos_cents || 0;
+    var lucroCents = lucroBruto;
+    if (!lucroCents && recebidoAcerto) lucroCents = recebidoAcerto - giroCents - perdasCents;
+    var miniCard = function(titulo, valor, nota, cor) {
+      return '<div style="background:var(--p2);padding:16px;border-radius:var(--r2);border:1px solid var(--bd)">' +
+        '<div style="font-size:10px;color:var(--t3);text-transform:uppercase;letter-spacing:1px">' + titulo + '</div>' +
+        '<div style="font-size:24px;font-weight:700;color:' + cor + ';margin-top:4px">' + valor + '</div>' +
+        '<div style="font-size:11px;color:var(--t3);margin-top:4px">' + nota + '</div></div>';
+    };
+    var barra = '';
+    if (recebidoAcerto > 0) {
+      var g = Math.max(0, Math.min(100, Math.round(giroCents * 100 / recebidoAcerto)));
+      var pd = Math.max(0, Math.min(100 - g, Math.round(perdasCents * 100 / recebidoAcerto)));
+      var lu = Math.max(0, 100 - g - pd);
+      barra = '<div style="height:12px;border-radius:6px;overflow:hidden;display:flex;margin-top:14px;background:var(--p3)">' +
+        '<div style="width:' + g + '%;background:#4ade80"></div>' +
+        (pd > 0 ? '<div style="width:' + pd + '%;background:var(--dg)"></div>' : '') +
+        '<div style="flex:1;background:var(--ac)"></div></div>' +
+        '<div style="display:flex;gap:16px;flex-wrap:wrap;font-size:11px;color:var(--t3);margin-top:6px">' +
+        '<span>🟢 GIRO (repor mercadoria): <b style="color:#4ade80">' + g + '%</b></span>' +
+        (pd > 0 ? '<span>🔴 PERDAS: <b style="color:var(--dg)">' + pd + '%</b></span>' : '') +
+        '<span>🟠 LUCRO: <b style="color:var(--ac)">' + lu + '%</b></span></div>';
+    }
+    var acertoHtml = '<div class="panel" style="margin-bottom:16px">' +
+      '<div class="st" style="margin-top:0">🧮 Como o dinheiro se divide<span style="font-weight:400;font-size:11px;color:var(--t3)"> · ' + (s.periodo && s.periodo !== 'acumulado' ? esc(String(s.periodo)) : 'tudo que já fechou') + '</span></div>' +
+      '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px">' +
+      miniCard('💵 Recebi das vendas', f(recebidoAcerto), 'o que chegou depois das meninas segurarem a comissão', 'var(--t1)') +
+      miniCard('🔄 GIRO — repor estoque', f(giroCents), 'custo do que vendeu: essa parte volta como produto', '#4ade80') +
+      miniCard('📈 LUCRO — é seu', f(lucroCents), 'o que sobra do giro e das perdas (despesas fixas vêm depois)', 'var(--ac)') +
+      '</div>' + barra + '</div>';
     
     var cardsHtml = '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-bottom:20px">' +
       '<div style="background:var(--p2);padding:16px;border-radius:var(--r2);border:1px solid var(--bd)">' +
@@ -2219,7 +2255,7 @@ async function renderFinancial() {
       '• <b>Caixa</b>: só entra dinheiro quando a revendedora paga o que vendeu' +
       '</div></div>';
 
-    v.innerHTML = filterHtml + cardsHtml + dreHtml + recebHtml + comissaoHtml + fixedHtml + despHtml + '<div class="panel" style="margin-bottom:16px"><div class="st" style="margin-top:0">💵 Resumo de Entradas e Saídas</div><div style="display:flex;gap:24px;flex-wrap:wrap"><span>Entradas: <b style="color:#4ade80">'+f(s.entradas_periodo_cents||0)+'</b></span><span>Saídas: <b style="color:#f87171">'+f(s.saidas_periodo_cents||0)+'</b></span><span>Saldo: <b>'+f(s.saldo_periodo_cents||0)+'</b></span></div></div>' + infoHtml;
+    v.innerHTML = filterHtml + acertoHtml + cardsHtml + dreHtml + recebHtml + comissaoHtml + fixedHtml + despHtml + '<div class="panel" style="margin-bottom:16px"><div class="st" style="margin-top:0">💵 Resumo de Entradas e Saídas</div><div style="display:flex;gap:24px;flex-wrap:wrap"><span>Entradas: <b style="color:#4ade80">'+f(s.entradas_periodo_cents||0)+'</b></span><span>Saídas: <b style="color:#f87171">'+f(s.saidas_periodo_cents||0)+'</b></span><span>Saldo: <b>'+f(s.saldo_periodo_cents||0)+'</b></span></div></div>' + infoHtml;
   } catch(e) { v.innerHTML = '<div class="panel"><div class="empty">'+esc(e.message)+'</div></div>'; }
 }
 
