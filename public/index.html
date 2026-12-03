@@ -329,7 +329,6 @@ async function renderApp() {
     if (S.user.role === 'revendedora') return renderPortal();
     
     var tabs = [];
-    if (S.user.role === 'ceo') tabs.push({k:'dashboard',l:'✦ Painel'});
     if (can('resellers:read')) tabs.push({k:'resellers',l:'👥 Revendedoras'});
     if (S.user.director_key === 'mentor_analise') tabs.push({k:'mentor-portals',l:'🧾 Portais das Revendedoras'});
     if (S.user.role === 'ceo') tabs.push({k:'orders',l:'📋 Pedidos'});
@@ -1268,6 +1267,42 @@ async function toggleResellerStatus(id, newStatus) {
 // senha padrão — ensurePortalUser no servidor. A rota API continua viva como rede de
 // segurança p/ conta perdida em restart, mas a tela não oferece mais link.
 
+// ===== 📒 Caderno do mês =====
+async function addLedger() {
+  var desc = (document.getElementById('lg-desc').value || '').trim();
+  var val = Math.round(parseFloat(String(document.getElementById('lg-val').value || '').replace(',', '.')) * 100);
+  var dir = document.getElementById('lg-dir').value;
+  if (!desc) return toast('Escreva o que é (ex.: imposto)');
+  if (!(val > 0)) return toast('Valor inválido');
+  try {
+    await api('/api/financial/cash-ledger', { method: 'POST', body: JSON.stringify({
+      direction: dir, description: desc, amount_cents: val, due_month: (window.__finLedgerMonth || null) }) });
+    toast(dir === 'pagar' ? 'Lançado pra pagar 📒' : 'Lançado pra receber 📒', 'ok');
+    renderFinancial();
+  } catch(e) { toast('Erro: ' + e.message); }
+}
+async function settleLedger(id) {
+  try { await api('/api/financial/cash-ledger/' + id + '/settle', { method: 'POST', body: '{}' }); renderFinancial(); }
+  catch(e) { toast('Erro: ' + e.message); }
+}
+async function deleteLedger(id) {
+  if (!confirm('Apagar este lançamento?')) return;
+  try { await api('/api/financial/cash-ledger/' + id + '/delete', { method: 'POST', body: '{}' }); renderFinancial(); }
+  catch(e) { toast('Erro: ' + e.message); }
+}
+async function settleKit(kitId, resellerId, resellerName, openCents) {
+  var ans = prompt('Quanto a ' + resellerName + ' repassou? (R$ — ' + (openCents/100).toFixed(2).replace('.', ',') + ' é o valor total em aberto)', (openCents/100).toFixed(2).replace('.', ','));
+  if (ans === null) return;
+  var cents = Math.round(parseFloat(String(ans).replace(',', '.')) * 100);
+  if (!(cents > 0) || cents > openCents) return toast('Valor inválido (máximo ' + (openCents/100).toFixed(2).replace('.', ',') + ')');
+  try {
+    await api('/api/financial/receivable-payments', { method: 'POST', body: JSON.stringify({
+      reseller_id: resellerId, amount_cents: cents, kit_id: kitId, notes: 'Baixa no caderno do mês' }) });
+    toast('Baixa registrada ✓', 'ok');
+    renderFinancial();
+  } catch(e) { toast('Erro: ' + e.message); }
+}
+
 // ===== KITS - Fluxo completo =====
 async function addReceivablePayment() {
   var sel = document.getElementById('rec-reseller'), am = document.getElementById('rec-amount'), kt = document.getElementById('rec-kit');
@@ -2124,7 +2159,9 @@ async function renderFinancial() {
     var finMode = localStorage.getItem('sexs_fin_mode') || 'month';
     var selectedMonth = finMode === 'year' ? '' : (localStorage.getItem('sexs_fin_month') || new Date().toISOString().slice(0,7));
     var finPeriod = finMode === 'year' ? (localStorage.getItem('sexs_fin_year') || String(new Date().getFullYear())) : selectedMonth;
-    var [sumData, expData, fixedData, recData, girlsData, cfData] = await Promise.all([api('/api/financial/summary?month='+finPeriod), api('/api/financial/expenses'), api('/api/financial/fixed-expenses'), api('/api/financial/receivable-payments'), api('/api/resellers'), api('/api/admin/cycle-forecast').catch(function(){ return { kits: [] }; })]);
+    var ledgerMonth = /^\d{4}-\d{2}$/.test(finPeriod) ? finPeriod : new Date().toISOString().slice(0,7);
+    window.__finLedgerMonth = ledgerMonth;
+    var [sumData, expData, fixedData, recData, girlsData, cfData, ledgerData] = await Promise.all([api('/api/financial/summary?month='+finPeriod), api('/api/financial/expenses'), api('/api/financial/fixed-expenses'), api('/api/financial/receivable-payments'), api('/api/resellers'), api('/api/admin/cycle-forecast').catch(function(){ return { kits: [] }; }), api('/api/financial/cash-ledger'+(ledgerMonth ? '?month='+ledgerMonth : '')).catch(function(){ return { items: [], settlements: [] }; })]);
     var filterHtml = '<div class="panel" style="margin-bottom:16px"><b>📅 Período financeiro</b> ' +
       (finMode === 'year'
         ? 'Ano <input type="number" min="2020" max="2100" value="' + finPeriod + '" style="width:90px;background:var(--p3);color:var(--t1);border:1px solid var(--bd);border-radius:6px;padding:4px 8px" onchange="localStorage.setItem(\'sexs_fin_year\',this.value);renderFinancial()"> <button class="btn-sm" onclick="localStorage.setItem(\'sexs_fin_mode\',\'month\');renderFinancial()">← voltar ao mês</button>'
@@ -2175,6 +2212,51 @@ async function renderFinancial() {
         '<td style="text-align:right;font-size:11px">' + ((cft.pending_cents||0) > 0 ? 'a acertar ' + f(cft.pending_cents) : (cft.paid_cents ? 'pago ' + f(cft.paid_cents) : '—')) + '</td></tr>' +
       '</table></div></div>';
     }
+
+    // 📒 Caderno do mês: lançamentos da CEO + pendências de acerto dos kits encerrados
+    // (calculadas pelo sistema: devido do fechamento − repassamentos). Meses anteriores
+    // abertos continuam somando aqui até ela dar baixa.
+    var led = ledgerData || { items: [], settlements: [] };
+    var ledItems = led.items || [];
+    var ledSett = led.settlements || [];
+    var monthCur = ledgerMonth;
+    var ledOpenPagar = 0, ledOpenReceber = 0;
+    ledItems.forEach(function(i){ if (i.status === 'aberto') { if (i.direction === 'pagar') ledOpenPagar += i.amount_cents; else ledOpenReceber += i.amount_cents; } });
+    var settOpen = ledSett.reduce(function(a, r){ return a + r.open_cents; }, 0);
+    var fmtPctMonth = function(mm){ if (!mm || mm === monthCur) return ''; var p = mm.split('-'); return ' <span style="color:var(--dg);font-size:9.5px">de ' + p[1] + '/' + p[0] + '</span>'; };
+    var ledRow = function(i){
+      var pago = i.status === 'pago';
+      var color = i.direction === 'pagar' ? '#f87171' : '#4ade80';
+      return '<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--bd)' + (pago ? ';opacity:.45' : '') + '">' +
+        '<span style="flex:1;font-size:12.5px' + (pago ? ';text-decoration:line-through' : '') + '">' + esc(i.description) +
+        (pago ? ' ✓' : fmtPctMonth(i.due_month)) + '</span>' +
+        '<span style="font-weight:700;color:' + color + ';font-size:12.5px">' + (i.direction === 'pagar' ? '−' : '+') + f(i.amount_cents) + '</span>' +
+        '<button class="btn-sm" style="padding:2px 8px" title="' + (pago ? 'reativar' : 'dar baixa') + '" onclick="settleLedger(' + i.id + ')">' + (pago ? '↩' : '✓') + '</button>' +
+        '<button class="btn-sm" style="padding:2px 8px" title="apagar lançamento" onclick="deleteLedger(' + i.id + ')">✕</button>' +
+      '</div>';
+    };
+    var ledPagarHtml = ledItems.filter(function(i){ return i.direction === 'pagar'; }).map(ledRow).join('') || '<div style="color:var(--t3);font-size:11.5px;padding:6px 0">nada lançado ainda</div>';
+    var ledReceberHtml = ledSett.map(function(r){
+      return '<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--bd)">' +
+        '<span style="flex:1;font-size:12.5px"><b>' + esc(r.reseller) + '</b> <span style="color:var(--t3);font-size:10px">acerto do kit #' + r.kit_id + '</span></span>' +
+        '<span style="font-weight:700;color:#4ade80;font-size:12.5px">+ ' + f(r.open_cents) + '</span>' +
+        '<button class="btn-sm ok" style="padding:2px 8px" onclick="settleKit(' + r.kit_id + ',' + r.reseller_id + ',\'' + esc(r.reseller) + '\',' + r.open_cents + ')">✓ recebi</button>' +
+      '</div>';
+    }).join('') + ledItems.filter(function(i){ return i.direction === 'receber'; }).map(ledRow).join('');
+    if (!ledReceberHtml) ledReceberHtml = '<div style="color:var(--t3);font-size:11.5px;padding:6px 0">ninguém deve nada 🎉</div>';
+    var ledgerHtml = '<div class="panel" style="margin-bottom:16px">' +
+      '<div class="st" style="margin-top:0">📒 Caderno do ' + monthCur.split('-').reverse().join('/') + '<span style="font-weight:400;font-size:11px;color:var(--t3)"> · o que ficou de meses anteriores continua aqui até você dar baixa</span></div>' +
+      '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px;align-items:center">' +
+        '<input id="lg-desc" placeholder="ex.: imposto DAS / brinde revendedoras" style="flex:2;min-width:160px" />' +
+        '<input id="lg-val" type="number" step="0.01" min="0.01" placeholder="R$" style="flex:1;min-width:80px" />' +
+        '<select id="lg-dir" style="padding:6px"><option value="pagar">📤 vou pagar</option><option value="receber">📥 vou receber</option></select>' +
+        '<button class="btn-sm ok" onclick="addLedger()">Lançar</button>' +
+        '<span style="font-size:11px;color:var(--t3)">a data é o mês ' + (finMode === 'year' ? 'atual' : 'filtrado') + '</span>' +
+      '</div>' +
+      '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px">' +
+        '<div><div style="font-size:10px;text-transform:uppercase;letter-spacing:1px;color:#f87171;margin-bottom:4px">📤 A pagar · ' + f(ledOpenPagar) + '</div>' + ledPagarHtml + '</div>' +
+        '<div><div style="font-size:10px;text-transform:uppercase;letter-spacing:1px;color:#4ade80;margin-bottom:4px">📥 A receber · ' + f(ledOpenReceber + settOpen) + '</div>' + ledReceberHtml + '</div>' +
+      '</div></div>';
 
     // 🧮 A leitura da CEO — "no acerto, o que é giro e o que é lucro?"
     // Giro = custo das mercadorias que venderam: esse dinheiro TEM que virar produto de novo.
@@ -2291,7 +2373,7 @@ async function renderFinancial() {
       '• <b>Caixa</b>: só entra dinheiro quando a revendedora paga o que vendeu' +
       '</div></div>';
 
-    v.innerHTML = filterHtml + cycleHtml + acertoHtml + cardsHtml + dreHtml + recebHtml + comissaoHtml + fixedHtml + despHtml + '<div class="panel" style="margin-bottom:16px"><div class="st" style="margin-top:0">💵 Resumo de Entradas e Saídas</div><div style="display:flex;gap:24px;flex-wrap:wrap"><span>Entradas: <b style="color:#4ade80">'+f(s.entradas_periodo_cents||0)+'</b></span><span>Saídas: <b style="color:#f87171">'+f(s.saidas_periodo_cents||0)+'</b></span><span>Saldo: <b>'+f(s.saldo_periodo_cents||0)+'</b></span></div></div>' + infoHtml;
+    v.innerHTML = filterHtml + cycleHtml + ledgerHtml + acertoHtml + comissaoHtml + fixedHtml + infoHtml;
   } catch(e) { v.innerHTML = '<div class="panel"><div class="empty">'+esc(e.message)+'</div></div>'; }
 }
 

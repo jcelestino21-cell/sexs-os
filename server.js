@@ -48,6 +48,20 @@ db.exec(`CREATE TABLE IF NOT EXISTS product_images (
   mime TEXT NOT NULL, data_base64 TEXT NOT NULL, bytes INTEGER NOT NULL,
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 )`);
+// 📒 Caderno do mês (CEO): pagamentos que ela lança (imposto, brindes…) e pendências
+// que carregam para o mês atual até dar baixa. Simples de propósito — sem conta corrente,
+// sem partida dupla: é a listinha do "tenho que pagar / tenho que receber".
+db.exec(`CREATE TABLE IF NOT EXISTS cash_ledger (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  direction TEXT NOT NULL CHECK(direction IN ('pagar','receber')),
+  description TEXT NOT NULL, amount_cents INTEGER NOT NULL CHECK(amount_cents > 0),
+  due_month TEXT, -- YYYY-MM; NULL = "deste mês"
+  status TEXT NOT NULL DEFAULT 'aberto' CHECK(status IN ('aberto','pago')),
+  note TEXT,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  paid_at TEXT
+)`);
 db.exec(`CREATE TABLE IF NOT EXISTS fixed_expenses (
   id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, amount_cents INTEGER NOT NULL,
   due_day INTEGER NOT NULL CHECK(due_day BETWEEN 1 AND 31), active INTEGER NOT NULL DEFAULT 1,
@@ -1797,6 +1811,77 @@ router.get('/api/admin/cycle-forecast', requireAuth((req, res) => {
     }});
   } catch (e) { sendJson(res, 400, { error: e.message }); }
 }, { roles: ['ceo'] }));
+
+// 📒 GET: o que está aberto para este mês (pendências de meses anteriores continuam aqui
+// até a CEO dar baixa) + o que foi baixado dentro do próprio mês. E as pendências reais de
+// acerto dos kits encerrados (o devido do fechamento − repassamentos lançados), que o
+// sistema calcula sozinho — ex.: "Flávia ainda não me passou o valor do mês anterior".
+router.get('/api/financial/cash-ledger', requireCapability('financial:read', (req, res) => {
+  try {
+    const url = new URL(req.url, 'http://local');
+    let m = String(url.searchParams.get('month') || '').trim();
+    if (!/^\d{4}-\d{2}$/.test(m)) m = new Date().toISOString().slice(0, 7);
+    const items = db.prepare(`
+      SELECT * FROM cash_ledger
+      WHERE (status = 'aberto' AND (due_month IS NULL OR due_month <= ?))
+           OR (status = 'pago' AND strftime('%Y-%m', COALESCE(paid_at, created_at)) = ?)
+      ORDER BY (status = 'pago'), due_month, id`).all(m, m);
+    const settlements = db.prepare(`
+      SELECT kc.kit_id, k.reseller_id, r.name AS reseller,
+             kc.total_due_to_sexs_cents AS due_cents,
+             COALESCE((SELECT SUM(amount_cents) FROM receivable_payments rp WHERE rp.kit_id = kc.kit_id), 0) AS paid_cents
+      FROM kit_closures kc
+      JOIN kits k ON k.id = kc.kit_id
+      JOIN resellers r ON r.id = k.reseller_id
+      WHERE kc.total_due_to_sexs_cents > COALESCE((SELECT SUM(amount_cents) FROM receivable_payments rp2 WHERE rp2.kit_id = kc.kit_id), 0)
+      ORDER BY kc.id DESC`).all().map(r => ({ ...r, open_cents: r.due_cents - r.paid_cents }));
+    sendJson(res, 200, { month: m, items, settlements });
+  } catch (e) { sendJson(res, 400, { error: e.message }); }
+}));
+
+router.post('/api/financial/cash-ledger', requireCapability('financial:write', async (req, res) => {
+  try {
+    const b = await readJsonBody(req);
+    const direction = String(b.direction || '') === 'receber' ? 'receber' : 'pagar';
+    const description = String(b.description || '').trim().slice(0, 120);
+    const amount = Math.round(Number(b.amount_cents));
+    const dueRaw = String(b.due_month || '').trim();
+    const dueMonth = /^\d{4}-\d{2}$/.test(dueRaw) ? dueRaw : new Date().toISOString().slice(0, 7);
+    if (!description) return sendJson(res, 400, { error: 'descrição é obrigatória' });
+    if (!(amount > 0)) return sendJson(res, 400, { error: 'informe um valor em centavos maior que zero' });
+    const info = db.prepare('INSERT INTO cash_ledger (direction, description, amount_cents, due_month, note, created_by) VALUES (?,?,?,?,?,?)')
+      .run(direction, description, amount, dueMonth, String(b.note || '').trim().slice(0, 200) || null, req.user.id);
+    logAudit({ actorUserId: req.user.id, actorLabel: req.user.name, action: 'cash_ledger.create', entityType: 'cash_ledger', entityId: Number(info.lastInsertRowid),
+               details: { direction, description, amount_cents: amount, due_month: dueMonth } });
+    sendJson(res, 200, { ok: true, id: Number(info.lastInsertRowid) });
+  } catch (e) { sendJson(res, 400, { error: e.message }); }
+}));
+
+// baixa (e reabertura, se clicar de novo) — idempotente por toggle
+router.post('/api/financial/cash-ledger/:id/settle', requireCapability('financial:write', (req, res, params) => {
+  try {
+    const id = Number((params || {}).id);
+    const row = db.prepare('SELECT * FROM cash_ledger WHERE id = ?').get(id);
+    if (!row) return sendJson(res, 404, { error: 'lançamento não encontrado' });
+    db.prepare(`UPDATE cash_ledger SET status = CASE WHEN status = 'aberto' THEN 'pago' ELSE 'aberto' END,
+                paid_at = CASE WHEN status = 'aberto' THEN datetime('now') ELSE NULL END WHERE id = ?`).run(id);
+    const after = db.prepare('SELECT status FROM cash_ledger WHERE id = ?').get(id);
+    logAudit({ actorUserId: req.user.id, actorLabel: req.user.name, action: 'cash_ledger.settle', entityType: 'cash_ledger', entityId: id, details: { status: after.status } });
+    sendJson(res, 200, { ok: true, status: after.status });
+  } catch (e) { sendJson(res, 400, { error: e.message }); }
+}));
+
+router.post('/api/financial/cash-ledger/:id/delete', requireCapability('financial:write', (req, res, params) => {
+  try {
+    const id = Number((params || {}).id);
+    const row = db.prepare('SELECT * FROM cash_ledger WHERE id = ?').get(id);
+    if (!row) return sendJson(res, 404, { error: 'lançamento não encontrado' });
+    db.prepare('DELETE FROM cash_ledger WHERE id = ?').run(id);
+    logAudit({ actorUserId: req.user.id, actorLabel: req.user.name, action: 'cash_ledger.delete', entityType: 'cash_ledger', entityId: id,
+               details: { description: row.description, amount_cents: row.amount_cents } });
+    sendJson(res, 200, { ok: true });
+  } catch (e) { sendJson(res, 400, { error: e.message }); }
+}));
 
 router.get('/api/financial/expenses', requireCapability('financial:read', (req, res) => {
   sendJson(res, 200, { expenses: financeService.listExpenses() });
