@@ -1303,6 +1303,21 @@ async function settleKit(kitId, resellerId, resellerName, openCents) {
   } catch(e) { toast('Erro: ' + e.message); }
 }
 
+async function dismissSettlement(kitId) {
+  var reason = prompt('Por que tirar a pendência do kit #' + kitId + ' do caderno? (fica registrado)', 'ciclo anterior — fora do controle');
+  if (reason === null) return;
+  try {
+    await api('/api/financial/cash-ledger/settlements/dismiss', { method: 'POST', body: JSON.stringify({ kit_id: kitId, reason: reason }) });
+    toast('Pendência do kit #' + kitId + ' ignorada 🗂', 'ok');
+    renderFinancial();
+  } catch(e) { toast('Erro: ' + e.message); }
+}
+async function undismissSettlement(kitId) {
+  try { await api('/api/financial/cash-ledger/settlements/undismiss', { method: 'POST', body: JSON.stringify({ kit_id: kitId }) }); renderFinancial(); }
+  catch(e) { toast('Erro: ' + e.message); }
+}
+function toggleIgnoredPend() { window.__finIgnoredOn = !window.__finIgnoredOn; renderFinancial(); }
+
 // ===== KITS - Fluxo completo =====
 async function addReceivablePayment() {
   var sel = document.getElementById('rec-reseller'), am = document.getElementById('rec-amount'), kt = document.getElementById('rec-kit');
@@ -2241,9 +2256,16 @@ async function renderFinancial() {
         '<span style="flex:1;font-size:12.5px"><b>' + esc(r.reseller) + '</b> <span style="color:var(--t3);font-size:10px">acerto do kit #' + r.kit_id + '</span></span>' +
         '<span style="font-weight:700;color:#4ade80;font-size:12.5px">+ ' + f(r.open_cents) + '</span>' +
         '<button class="btn-sm ok" style="padding:2px 8px" onclick="settleKit(' + r.kit_id + ',' + r.reseller_id + ',\'' + esc(r.reseller) + '\',' + r.open_cents + ')">✓ recebi</button>' +
+        '<button class="btn-sm" style="padding:2px 8px" title="tirar do caderno (ciclo antigo, nada perdoado — só fora da lista)" onclick="dismissSettlement(' + r.kit_id + ')">✕</button>' +
       '</div>';
     }).join('') + ledItems.filter(function(i){ return i.direction === 'receber'; }).map(ledRow).join('');
     if (!ledReceberHtml) ledReceberHtml = '<div style="color:var(--t3);font-size:11.5px;padding:6px 0">ninguém deve nada 🎉</div>';
+    var ign = led.ignored || [];
+    var ledIgnoredHtml = ign.length ? '<div style="margin-top:10px;font-size:11px;color:var(--t3)">🗂 ' + ign.length + ' pendência(s) de ciclos antigos fora do caderno ' +
+      '<button class="btn-sm" style="padding:1px 8px" onclick="toggleIgnoredPend()">' + (window.__finIgnoredOn ? 'ocultar' : 'ver') + '</button>' +
+      (window.__finIgnoredOn ? '<div style="margin-top:6px">' + ign.map(function(r){
+        return '<div style="display:flex;gap:8px;align-items:center;padding:3px 0;border-bottom:1px solid var(--bd)"><span style="flex:1">' + esc(r.reseller) + ' · kit #' + r.kit_id + ' <span style="font-size:9.5px">(' + esc(r.reason || 'sem motivo') + ')</span></span><span style="color:var(--t3)">' + f(Math.max(0, r.due_cents - r.paid_cents)) + '</span><button class="btn-sm" style="padding:1px 8px" onclick="undismissSettlement(' + r.kit_id + ')">↺ reativar</button></div>';
+      }).join('') + '</div>' : '') + '</div>' : '';
     var ledgerHtml = '<div class="panel" style="margin-bottom:16px">' +
       '<div class="st" style="margin-top:0">📒 Caderno do ' + monthCur.split('-').reverse().join('/') + '<span style="font-weight:400;font-size:11px;color:var(--t3)"> · o que ficou de meses anteriores continua aqui até você dar baixa</span></div>' +
       '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px;align-items:center">' +
@@ -2256,7 +2278,7 @@ async function renderFinancial() {
       '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px">' +
         '<div><div style="font-size:10px;text-transform:uppercase;letter-spacing:1px;color:#f87171;margin-bottom:4px">📤 A pagar · ' + f(ledOpenPagar) + '</div>' + ledPagarHtml + '</div>' +
         '<div><div style="font-size:10px;text-transform:uppercase;letter-spacing:1px;color:#4ade80;margin-bottom:4px">📥 A receber · ' + f(ledOpenReceber + settOpen) + '</div>' + ledReceberHtml + '</div>' +
-      '</div></div>';
+      '</div>' + ledIgnoredHtml + '</div>';
 
     // 🧮 A leitura da CEO — "no acerto, o que é giro e o que é lucro?"
     // Giro = custo das mercadorias que venderam: esse dinheiro TEM que virar produto de novo.

@@ -62,6 +62,14 @@ db.exec(`CREATE TABLE IF NOT EXISTS cash_ledger (
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   paid_at TEXT
 )`);
+// Pendências de acerto que a CEO decide não perseguir mais (ciclos antigos). O settlement
+// continua no histórico do kit — só sai do caderno. Reversível por design.
+db.exec(`CREATE TABLE IF NOT EXISTS settlement_dismissals (
+  kit_id INTEGER PRIMARY KEY REFERENCES kits(id),
+  reason TEXT,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+)`);
 db.exec(`CREATE TABLE IF NOT EXISTS fixed_expenses (
   id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, amount_cents INTEGER NOT NULL,
   due_day INTEGER NOT NULL CHECK(due_day BETWEEN 1 AND 31), active INTEGER NOT NULL DEFAULT 1,
@@ -1812,6 +1820,43 @@ router.get('/api/admin/cycle-forecast', requireAuth((req, res) => {
   } catch (e) { sendJson(res, 400, { error: e.message }); }
 }, { roles: ['ceo'] }));
 
+router.post('/api/financial/cash-ledger/settlements/dismiss', requireCapability('financial:write', async (req, res) => {
+  try {
+    const b = await readJsonBody(req);
+    const ids = (Array.isArray(b.kit_ids) ? b.kit_ids : [b.kit_id]).map(Number).filter(Boolean);
+    if (!ids.length) return sendJson(res, 400, { error: 'informe kit_id ou kit_ids' });
+    const reason = String(b.reason || '').trim().slice(0, 160) || 'sem motivo';
+    const st = db.prepare("INSERT OR REPLACE INTO settlement_dismissals (kit_id, reason, created_by, created_at) VALUES (?,?,?,datetime('now'))");
+    for (const kid of ids) st.run(kid, reason, req.user.id);
+    logAudit({ actorUserId: req.user.id, actorLabel: req.user.name, action: 'settlement.dismissed', entityType: 'settlement', entityId: ids[0], details: { kit_ids: ids, reason } });
+    sendJson(res, 200, { ok: true, dismissed: ids });
+  } catch (e) { sendJson(res, 400, { error: e.message }); }
+}));
+
+router.post('/api/financial/cash-ledger/settlements/undismiss', requireCapability('financial:write', async (req, res) => {
+  try {
+    const b = await readJsonBody(req);
+    const kid = Number(b.kit_id);
+    if (!kid) return sendJson(res, 400, { error: 'kit_id é obrigatório' });
+    const info = db.prepare('DELETE FROM settlement_dismissals WHERE kit_id = ?').run(kid);
+    logAudit({ actorUserId: req.user.id, actorLabel: req.user.name, action: 'settlement.undismissed', entityType: 'settlement', entityId: kid, details: { restored: info.changes > 0 } });
+    sendJson(res, 200, { ok: true, restored: info.changes > 0 });
+  } catch (e) { sendJson(res, 400, { error: e.message }); }
+}));
+
+// Apagar um repassamento lançado (correção de erro — audita o conteúdo antes de sumir)
+router.post('/api/financial/receivable-payments/:id/delete', requireCapability('financial:write', (req, res, params) => {
+  try {
+    const id = Number((params || {}).id);
+    const row = db.prepare('SELECT * FROM receivable_payments WHERE id = ?').get(id);
+    if (!row) return sendJson(res, 404, { error: 'lançamento não encontrado' });
+    db.prepare('DELETE FROM receivable_payments WHERE id = ?').run(id);
+    logAudit({ actorUserId: req.user.id, actorLabel: req.user.name, action: 'receivable_payment.deleted', entityType: 'receivable_payment', entityId: id,
+               details: { amount_cents: row.amount_cents, kit_id: row.kit_id, reseller_id: row.reseller_id, notes: row.notes, lançado_em: row.created_at } });
+    sendJson(res, 200, { ok: true });
+  } catch (e) { sendJson(res, 400, { error: e.message }); }
+}));
+
 // 📒 GET: o que está aberto para este mês (pendências de meses anteriores continuam aqui
 // até a CEO dar baixa) + o que foi baixado dentro do próprio mês. E as pendências reais de
 // acerto dos kits encerrados (o devido do fechamento − repassamentos lançados), que o
@@ -1834,8 +1879,18 @@ router.get('/api/financial/cash-ledger', requireCapability('financial:read', (re
       JOIN kits k ON k.id = kc.kit_id
       JOIN resellers r ON r.id = k.reseller_id
       WHERE kc.total_due_to_sexs_cents > COALESCE((SELECT SUM(amount_cents) FROM receivable_payments rp2 WHERE rp2.kit_id = kc.kit_id), 0)
+        AND kc.kit_id NOT IN (SELECT kit_id FROM settlement_dismissals)
       ORDER BY kc.id DESC`).all().map(r => ({ ...r, open_cents: r.due_cents - r.paid_cents }));
-    sendJson(res, 200, { month: m, items, settlements });
+    const ignored = db.prepare(`
+      SELECT kc.kit_id, r.name AS reseller, kc.total_due_to_sexs_cents AS due_cents,
+             COALESCE((SELECT SUM(amount_cents) FROM receivable_payments rp4 WHERE rp4.kit_id = kc.kit_id), 0) AS paid_cents,
+             d.reason
+      FROM settlement_dismissals d
+      JOIN kit_closures kc ON kc.kit_id = d.kit_id
+      JOIN kits k ON k.id = kc.kit_id
+      JOIN resellers r ON r.id = k.reseller_id
+      ORDER BY d.created_at DESC`).all();
+    sendJson(res, 200, { month: m, items, settlements, ignored });
   } catch (e) { sendJson(res, 400, { error: e.message }); }
 }));
 
