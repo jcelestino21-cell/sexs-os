@@ -31,8 +31,8 @@ button{font-family:inherit}
 /* topo */
 .hero{background:radial-gradient(1000px 420px at 50% -10%,rgba(255,47,157,.22),transparent 70%),linear-gradient(180deg,#000 0%,var(--ink) 100%);
   border-bottom:1px solid var(--line);padding:34px 0 26px;text-align:center}
-.hero .logo{height:34px;opacity:.95}
-.hero h1{font-size:clamp(28px,6vw,46px);letter-spacing:.3px;margin:10px 0 6px}
+.hero img.brandmark{width:min(340px,78%);height:auto;margin:0 auto 4px;display:block}
+.hero h1{font-size:13px;letter-spacing:.34em;text-transform:uppercase;font-weight:600;color:var(--txt2);margin:2px 0 12px}
 .hero h1 em{font-style:normal;color:var(--rose)}
 .hero p{margin:0 auto;max-width:560px;color:var(--txt2);font-size:15px}
 .hero .hint{display:inline-flex;gap:8px;align-items:center;margin-top:14px;padding:7px 13px;border:1px solid var(--line);
@@ -195,8 +195,8 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid var(-
 <body>
 <header class="hero">
   <div class="wrap">
-    <img class="logo" src="/logo-sm.png" alt="SexS" />
-    <h1 id="heroTitle">Catálogo <em>SexS</em></h1>
+    <img class="brandmark" src="/logo-bio.png" alt="SexS SexShop" />
+    <h1 id="heroTitle">Catálogo</h1>
     <p id="heroSub">Veja o que está disponível agora e fale direto no WhatsApp de quem tem o produto em mãos.</p>
     <div class="hint"><span class="dot" id="liveDot"></span><span id="liveTxt">conectando…</span><span id="changeNote"></span></div>
   </div>
@@ -602,7 +602,7 @@ function applyPayload(d) {
   RT.loaded = true;
   RT.prevAvail = availabilityMap(d);
   if (d.brand) {
-    document.getElementById('heroTitle').innerHTML = 'Catálogo <em>' + esc(d.brand) + '</em>';
+    document.title = d.brand + ' — Catálogo de produtos';
     document.getElementById('legal').textContent = d.brand + ' — catálogo de produtos. Preços, combinações e entrega são combinados no WhatsApp.';
   }
   applyWorkLink();
