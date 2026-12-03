@@ -1748,6 +1748,56 @@ router.get('/api/financial/summary', requireCapability('financial:read', (req, r
   sendJson(res, 200, { summary: financeService.financialSummary(new URL(req.url, 'http://local').searchParams.get('month')) });
 }));
 
+// 📆 Ciclo em aberto (CEO): previsão VIVA por kit ativo. Usa o MESMO custo médio ponderado
+// do fechamento (src/costCalc), o mesmo % de comissão do cadastro de cada revendedora e os
+// mesmos repassamentos de "a receber" — assim, no dia do encerramento, o número bate.
+router.get('/api/admin/cycle-forecast', requireAuth((req, res) => {
+  try {
+    const { weightedAverageCostCents } = require('./src/costCalc');
+    const kits = db.prepare(`
+      SELECT k.id, k.status, k.created_at, r.name AS reseller, r.id AS reseller_id,
+             COALESCE(r.commission_pct, 0.30) AS commission_pct
+      FROM kits k JOIN resellers r ON r.id = k.reseller_id
+      WHERE k.status IN ('entregue','aguardando_fechamento')
+      ORDER BY r.name, k.id`).all();
+    const salesQ = db.prepare(`
+      SELECT ks.status, ks.quantity, ks.unit_price_cents, ki.product_id
+      FROM kit_sales ks JOIN kit_items ki ON ki.id = ks.kit_item_id
+      WHERE ki.kit_id = ? AND ks.status IN ('informada','confirmada')`);
+    const paidQ = db.prepare('SELECT COALESCE(SUM(amount_cents),0) AS paid FROM receivable_payments WHERE kit_id = ?');
+    const wacCache = {};
+    const wac = (pid) => { if (!(pid in wacCache)) wacCache[pid] = weightedAverageCostCents(pid); return wacCache[pid]; };
+    const rows = kits.map(k => {
+      let soldI = 0, soldC = 0, giroI = 0, giroC = 0, qty = 0;
+      for (const sale of salesQ.all(k.id)) {
+        const valor = sale.quantity * sale.unit_price_cents;
+        const giro = Math.round(sale.quantity * wac(sale.product_id));
+        if (sale.status === 'confirmada') { soldC += valor; giroC += giro; } else { soldI += valor; giroI += giro; }
+        qty += sale.quantity;
+      }
+      const dueC = Math.round(soldC * (1 - k.commission_pct));
+      const dueAll = Math.round((soldC + soldI) * (1 - k.commission_pct));
+      const paid = paidQ.get(k.id).paid;
+      return { kit_id: k.id, status: k.status, started_at: k.created_at, reseller: k.reseller, reseller_id: k.reseller_id,
+        commission_pct: k.commission_pct, qty_sold: qty,
+        sold_informada_cents: soldI, sold_confirmada_cents: soldC,
+        giro_informado_cents: giroI, giro_confirmado_cents: giroC,
+        due_confirmed_cents: dueC, due_forecast_cents: dueAll,
+        lucro_forecast_cents: dueAll - giroI - giroC,
+        paid_cents: paid, pending_confirmed_cents: Math.max(0, dueC - paid) };
+    });
+    const tot = (fn) => rows.reduce((a, r) => a + fn(r), 0);
+    sendJson(res, 200, { kits: rows, totals: {
+      sold_cents: tot(r => r.sold_confirmada_cents + r.sold_informada_cents),
+      due_forecast_cents: tot(r => r.due_forecast_cents),
+      giro_cents: tot(r => r.giro_confirmado_cents + r.giro_informado_cents),
+      lucro_forecast_cents: tot(r => r.lucro_forecast_cents),
+      paid_cents: tot(r => r.paid_cents),
+      pending_cents: tot(r => r.pending_confirmed_cents),
+    }});
+  } catch (e) { sendJson(res, 400, { error: e.message }); }
+}, { roles: ['ceo'] }));
+
 router.get('/api/financial/expenses', requireCapability('financial:read', (req, res) => {
   sendJson(res, 200, { expenses: financeService.listExpenses() });
 }));

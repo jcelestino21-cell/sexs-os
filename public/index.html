@@ -2121,9 +2121,15 @@ async function renderMentorPortals() {
 async function renderFinancial() {
   var v = $('#v-financial'); if(!v) return;
   try {
-    var selectedMonth = localStorage.getItem('sexs_fin_month') || new Date().toISOString().slice(0,7);
-    var [sumData, expData, fixedData, recData, girlsData] = await Promise.all([api('/api/financial/summary?month='+selectedMonth), api('/api/financial/expenses'), api('/api/financial/fixed-expenses'), api('/api/financial/receivable-payments'), api('/api/resellers')]);
-    var filterHtml = '<div class="panel" style="margin-bottom:16px"><b>📅 Período financeiro</b> <input type="month" id="finance-month" value="'+selectedMonth+'" onchange="localStorage.setItem(\'sexs_fin_month\',this.value);renderFinancial()"> <span style="font-size:12px;color:var(--t3)">Previsões e totais calculados automaticamente para o mês.</span></div>';
+    var finMode = localStorage.getItem('sexs_fin_mode') || 'month';
+    var selectedMonth = finMode === 'year' ? '' : (localStorage.getItem('sexs_fin_month') || new Date().toISOString().slice(0,7));
+    var finPeriod = finMode === 'year' ? (localStorage.getItem('sexs_fin_year') || String(new Date().getFullYear())) : selectedMonth;
+    var [sumData, expData, fixedData, recData, girlsData, cfData] = await Promise.all([api('/api/financial/summary?month='+finPeriod), api('/api/financial/expenses'), api('/api/financial/fixed-expenses'), api('/api/financial/receivable-payments'), api('/api/resellers'), api('/api/admin/cycle-forecast').catch(function(){ return { kits: [] }; })]);
+    var filterHtml = '<div class="panel" style="margin-bottom:16px"><b>📅 Período financeiro</b> ' +
+      (finMode === 'year'
+        ? 'Ano <input type="number" min="2020" max="2100" value="' + finPeriod + '" style="width:90px;background:var(--p3);color:var(--t1);border:1px solid var(--bd);border-radius:6px;padding:4px 8px" onchange="localStorage.setItem(\'sexs_fin_year\',this.value);renderFinancial()"> <button class="btn-sm" onclick="localStorage.setItem(\'sexs_fin_mode\',\'month\');renderFinancial()">← voltar ao mês</button>'
+        : '<input type="month" id="finance-month" value="' + selectedMonth + '" onchange="localStorage.setItem(\'sexs_fin_month\',this.value);renderFinancial()"> <button class="btn-sm" onclick="localStorage.setItem(\'sexs_fin_mode\',\'year\');renderFinancial()">🗓️ ano inteiro</button>') +
+      ' <span style="font-size:12px;color:var(--t3)">' + (finMode === 'year' ? 'Visão anual: tudo que fechou no ano.' : 'Mês sozinho: o que fechar hoje conta hoje — ciclo antigo não se mistura.') + '</span></div>';
     var s = sumData.summary || sumData;
     var f = fmt;
 
@@ -2139,6 +2145,36 @@ async function renderFinancial() {
 
     var lucroBruto = s.lucro_bruto_cents || 0;
     var lucroLiquido = s.lucro_liquido_cents || 0;
+
+    // 📆 Ciclo em aberto: previsão viva por revendedora com kit na rua (endpoint dedicado,
+    // que usa a mesma régua de custo/comissão do fechamento — o "tem que bater" é por construção).
+    var cf = cfData || { kits: [], totals: {} };
+    var cycleKits = cf.kits || [];
+    var cycleHtml = '<div class="panel" style="margin-bottom:16px">' +
+      '<div class="st" style="margin-top:0">📆 Ciclo em aberto — ' + cycleKits.length + ' kit(s) na rua' +
+      '<span style="font-weight:400;font-size:11px;color:var(--t3)"> · anda conforme elas vendem; encerre o kit pra virar número real do mês</span></div>';
+    if (!cycleKits.length) {
+      cycleHtml += '<div style="padding:12px;color:var(--t3);font-size:12px">Nenhum kit em aberto — bom momento pra montar os kits do novo ciclo.</div></div>';
+    } else {
+      var cft = cf.totals || {};
+      cycleHtml += '<div style="overflow-x:auto"><table style="width:100%;font-size:12.5px"><tr><th style="text-align:left">Revendedora</th><th style="text-align:center">Kit</th><th style="text-align:right">Vendido</th><th style="text-align:right">Você recebe</th><th style="text-align:right">🔄 Giro</th><th style="text-align:right">📈 Lucro previsto</th><th style="text-align:right">Acerto</th></tr>' +
+        cycleKits.map(function(r){
+          var vendido = r.sold_confirmada_cents + r.sold_informada_cents;
+          var giro = r.giro_confirmado_cents + r.giro_informado_cents;
+          return '<tr><td style="text-align:left"><b>' + esc(r.reseller) + '</b> <span style="color:var(--t3);font-size:10px">segura ' + Math.round(r.commission_pct*100) + '%</span></td>' +
+            '<td style="text-align:center">#' + r.kit_id + (r.status === 'aguardando_fechamento' ? ' ⏳' : '') + '</td>' +
+            '<td style="text-align:right">' + f(vendido) + (r.sold_informada_cents ? ' <span style="color:var(--t3);font-size:9.5px">(+' + f(r.sold_informada_cents) + ' informado)</span>' : '') + '</td>' +
+            '<td style="text-align:right">' + f(r.due_forecast_cents) + '</td>' +
+            '<td style="text-align:right;color:#4ade80">' + f(giro) + '</td>' +
+            '<td style="text-align:right;font-weight:700;color:var(--ac)">' + f(r.lucro_forecast_cents) + '</td>' +
+            '<td style="text-align:right;font-size:11.5px">' + (r.pending_confirmed_cents > 0 ? '<span style="color:#ffa500">a acertar ' + f(r.pending_confirmed_cents) + '</span>' : (r.paid_cents > 0 ? '<span style="color:#4ade80">quitado ✓</span>' : '—')) + '</td></tr>';
+        }).join('') +
+        '<tr style="border-top:2px solid var(--ac);font-weight:700"><td style="text-align:left">TOTAL DO CICLO</td><td></td>' +
+        '<td style="text-align:right">' + f(cft.sold_cents||0) + '</td><td style="text-align:right">' + f(cft.due_forecast_cents||0) + '</td>' +
+        '<td style="text-align:right;color:#4ade80">' + f(cft.giro_cents||0) + '</td><td style="text-align:right;color:var(--ac)">' + f(cft.lucro_forecast_cents||0) + '</td>' +
+        '<td style="text-align:right;font-size:11px">' + ((cft.pending_cents||0) > 0 ? 'a acertar ' + f(cft.pending_cents) : (cft.paid_cents ? 'pago ' + f(cft.paid_cents) : '—')) + '</td></tr>' +
+      '</table></div></div>';
+    }
 
     // 🧮 A leitura da CEO — "no acerto, o que é giro e o que é lucro?"
     // Giro = custo das mercadorias que venderam: esse dinheiro TEM que virar produto de novo.
@@ -2169,7 +2205,7 @@ async function renderFinancial() {
         '<span>🟠 LUCRO: <b style="color:var(--ac)">' + lu + '%</b></span></div>';
     }
     var acertoHtml = '<div class="panel" style="margin-bottom:16px">' +
-      '<div class="st" style="margin-top:0">🧮 Como o dinheiro se divide<span style="font-weight:400;font-size:11px;color:var(--t3)"> · ' + (s.periodo && s.periodo !== 'acumulado' ? esc(String(s.periodo)) : 'tudo que já fechou') + '</span></div>' +
+      '<div class="st" style="margin-top:0">🧮 Como o dinheiro se divide<span style="font-weight:400;font-size:11px;color:var(--t3)"> · ' + (s.periodo && s.periodo !== 'acumulado' ? (/^\d{4}$/.test(String(s.periodo)) ? 'ano ' + esc(String(s.periodo)) : esc(String(s.periodo))) : 'tudo que já fechou') + '</span></div>' +
       '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px">' +
       miniCard('💵 Recebi das vendas', f(recebidoAcerto), 'o que chegou depois das meninas segurarem a comissão', 'var(--t1)') +
       miniCard('🔄 GIRO — repor estoque', f(giroCents), 'custo do que vendeu: essa parte volta como produto', '#4ade80') +
@@ -2255,7 +2291,7 @@ async function renderFinancial() {
       '• <b>Caixa</b>: só entra dinheiro quando a revendedora paga o que vendeu' +
       '</div></div>';
 
-    v.innerHTML = filterHtml + acertoHtml + cardsHtml + dreHtml + recebHtml + comissaoHtml + fixedHtml + despHtml + '<div class="panel" style="margin-bottom:16px"><div class="st" style="margin-top:0">💵 Resumo de Entradas e Saídas</div><div style="display:flex;gap:24px;flex-wrap:wrap"><span>Entradas: <b style="color:#4ade80">'+f(s.entradas_periodo_cents||0)+'</b></span><span>Saídas: <b style="color:#f87171">'+f(s.saidas_periodo_cents||0)+'</b></span><span>Saldo: <b>'+f(s.saldo_periodo_cents||0)+'</b></span></div></div>' + infoHtml;
+    v.innerHTML = filterHtml + cycleHtml + acertoHtml + cardsHtml + dreHtml + recebHtml + comissaoHtml + fixedHtml + despHtml + '<div class="panel" style="margin-bottom:16px"><div class="st" style="margin-top:0">💵 Resumo de Entradas e Saídas</div><div style="display:flex;gap:24px;flex-wrap:wrap"><span>Entradas: <b style="color:#4ade80">'+f(s.entradas_periodo_cents||0)+'</b></span><span>Saídas: <b style="color:#f87171">'+f(s.saidas_periodo_cents||0)+'</b></span><span>Saldo: <b>'+f(s.saldo_periodo_cents||0)+'</b></span></div></div>' + infoHtml;
   } catch(e) { v.innerHTML = '<div class="panel"><div class="empty">'+esc(e.message)+'</div></div>'; }
 }
 
