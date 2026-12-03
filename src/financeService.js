@@ -137,7 +137,11 @@ function financialSummary(month) {
   const expenseTotals = db.prepare(`SELECT COALESCE(SUM(amount_cents),0) as total, COUNT(*) as count FROM expenses${expenseWhere}`).get(...periodArgs);
   const stockPurchases = db.prepare(`SELECT COALESCE(SUM(quantity_purchased * unit_cost_cents),0) as total FROM stock_lots${expenseWhere}`).get(...periodArgs);
 
-  const commissionPaid = db.prepare(`SELECT COALESCE(SUM(amount_cents),0) as total FROM commission_payments${expenseWhere}`).get(...periodArgs);
+  // ⚠️ commission_payments não tem created_at — a data dela é paid_at. No modo acumulado o
+  // WHERE vem vazio e o bug fica invisível; com filtro de mês, 'created_at' derrubava o
+  // SELECT inteiro ("Erro interno do servidor"). Agora a cláusula usa a coluna certa.
+  const paidWhere = expenseWhere ? expenseWhere.replace('created_at', 'paid_at') : '';
+  const commissionPaid = db.prepare(`SELECT COALESCE(SUM(amount_cents),0) as total FROM commission_payments${paidWhere}`).get(...periodArgs);
   const receivedFromResellers = db.prepare(`SELECT COALESCE(SUM(amount_cents),0) as total FROM receivable_payments${expenseWhere}`).get(...periodArgs);
   const fixed = db.prepare('SELECT COALESCE(SUM(amount_cents),0) as total FROM fixed_expenses WHERE active=1').get();
   const fixedTotal = fixed.total || 0;
