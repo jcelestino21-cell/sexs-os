@@ -1197,7 +1197,7 @@ async function renderResellers() {
           '<td>' + commission + '</td>' +
           '<td><span style="color:' + statusColor + '">' + statusIcon + ' ' + esc(r.status) + '</span></td>' +
           '<td style="white-space:nowrap">' +
-            '<button class="btn-sm" onclick="regenAccess(' + r.id + ',\'' + esc(r.name) + '\')">🔗 Link</button> ' +
+            '<span style="font-size:11px;color:var(--t3)" title="Portal criado no cadastro · senha padrão da equipe">👤 ' + esc(r.portal_username || '—') + '</span> ' +
             (r.status === 'ativa' 
               ? '<button class="btn-sm" style="background:var(--dg);border-color:var(--dg);color:#fff" onclick="toggleResellerStatus(' + r.id + ',\'inativa\')">Desativar</button>'
               : '<button class="btn-sm" style="background:var(--sc);border-color:var(--sc);color:#fff" onclick="toggleResellerStatus(' + r.id + ',\'ativa\')">Ativar</button>') +
@@ -1206,7 +1206,7 @@ async function renderResellers() {
       });
       tableHtml += '</table>';
     }
-    tableHtml += '<div id="regenResult"></div></div>';
+    tableHtml += '</div>';
     
     v.innerHTML = cardsHtml + formHtml + tableHtml;
   } catch(e) {
@@ -1234,7 +1234,9 @@ async function createReseller() {
         address: ([addr, cep].filter(Boolean).join(' – CEP ') || null)
       })
     });
-    toast('Revendedora cadastrada com sucesso!', 'ok');
+    toast(criado && criado.portal && criado.portal.username
+      ? 'Cadastrada · portal pronto: login "' + esc(criado.portal.username) + '" · senha padrão da equipe'
+      : 'Revendedora cadastrada com sucesso!', 'ok');
     if ((addr || cep) && criado && criado.id) {
       try {
         var g = await api('/api/admin/coverage/locate', { method: 'POST', body: JSON.stringify({ reseller_id: criado.id, cep: cep, address: addr }) });
@@ -1262,12 +1264,9 @@ async function toggleResellerStatus(id, newStatus) {
   }
 }
 
-async function regenAccess(id, name) {
-  try {
-    var result = await api('/api/resellers/'+id+'/regenerate-access', {method:'POST', body:'{}'});
-    $('#regenResult').innerHTML = '<div class="callout">Novo link para <b>'+esc(result.username)+'</b>:<br><span class="link-token">'+location.origin+'/#primeiro-acesso/'+result.firstAccessToken+'</span></div>';
-  } catch(e) { toast(e.message); }
-}
+// 🔗 Primeiro-acesso saiu de cena (03/12): o cadastro de revendedora já cria o login com a
+// senha padrão — ensurePortalUser no servidor. A rota API continua viva como rede de
+// segurança p/ conta perdida em restart, mas a tela não oferece mais link.
 
 // ===== KITS - Fluxo completo =====
 async function addReceivablePayment() {

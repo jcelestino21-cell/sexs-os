@@ -62,6 +62,19 @@ try {
     if (!colsRes.has(name)) db.exec(`ALTER TABLE resellers ADD COLUMN ${name} ${def}`);
   }
 } catch (e) { console.log('[Migration] colunas geo em resellers:', e.message); }
+// 👤 Backfill do portal automático: toda revendedora ATIVA sem conta ganha login com a senha
+// padrão (mesma regra do cadastro novo); contas órfãs sem senha (legado do primeiro-acesso)
+// são ativadas. Roda a cada boot e é idempotente — depois que todos têm conta, não faz nada.
+try {
+  const semConta = db.prepare(`SELECT r.* FROM resellers r WHERE r.status = 'ativa'
+    AND NOT EXISTS (SELECT 1 FROM users u WHERE u.reseller_id = r.id AND u.role = 'revendedora')`).all();
+  const semSenha = db.prepare(`SELECT r.* FROM users u JOIN resellers r ON r.id = u.reseller_id
+    WHERE u.role = 'revendedora' AND u.password_hash IS NULL`).all();
+  let feitos = 0;
+  for (const r of semConta) { resellerService.ensurePortalUser(r, null); feitos += 1; }
+  for (const r of semSenha) { resellerService.ensurePortalUser(r, null); feitos += 1; }
+  if (feitos) console.log(`[Migration] portal automático: ${feitos} revendedora(s) providas`);
+} catch (e) { console.log('[Migration] portal automático:', e.message); }
 // Vínculo produto ↔ fornecedor. Nascido da necessidade da CEO de saber ONDE comprar cada
 // item: o cadastro guarda um internal_code solto, mas não guarda de qual fornecedor ele é,
 // nem o link, nem o preço que o fornecedor praticava quando o vínculo foi confirmado. Aqui
@@ -801,8 +814,10 @@ router.post('/api/resellers', requireCapability('resellers:write', async (req, r
     `).run(name, phone || null, address || null, commission_pct || 0.25, req.user.id);
     
     logAudit({ actorUserId: req.user.id, actorLabel: req.user.name, action: 'reseller.create', entityType: 'reseller', entity_id: result.lastInsertRowid });
-    
-    sendJson(res, 200, { id: result.lastInsertRowid, ok: true });
+    // 👤 Portal automático (regra CEO 03/12): login = primeiro nome minúsculo, senha padrão da equipe.
+    const newRow = db.prepare('SELECT * FROM resellers WHERE id = ?').get(result.lastInsertRowid);
+    const portal = resellerService.ensurePortalUser(newRow, req.user);
+    sendJson(res, 200, { id: result.lastInsertRowid, ok: true, portal });
   } catch (e) {
     sendJson(res, 400, { error: e.message });
   }

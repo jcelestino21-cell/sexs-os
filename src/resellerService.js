@@ -140,7 +140,7 @@ function executeContratarRevendedora(extracted, proposalId, ceoUser) {
     username = `${firstName}${n}`;
   }
   
-  // Senha padrão da empresa
+  // Senha padrão da empresa (mesma regra de ensurePortalUser)
   const password = '@Sexs2026';
   const { hash, salt } = auth.hashPassword(password);
 
@@ -162,7 +162,39 @@ proposalService.registerExecutor('atualizar_revendedora', executeAtualizarRevend
 proposalService.registerExecutor('desativar_revendedora', executeDesativarRevendedora);
 
 function listResellers() {
-  return db.prepare('SELECT * FROM resellers ORDER BY name').all();
+  return db.prepare(`SELECT r.*, u.username AS portal_username
+                     FROM resellers r
+                     LEFT JOIN users u ON u.reseller_id = r.id AND u.role = 'revendedora'
+                     ORDER BY r.name`).all();
+}
+
+/** 👤 Portal da revendedora — regra da CEO (03/12): o cadastro JÁ cria o login.
+ * Usuário = primeiro nome em minúsculo sem acentos (sufixo numérico se colidir);
+ * senha = padrão da equipe; etapa de "primeiro acesso" não existe mais pra conta nova.
+ * Idempotente: se a conta já existe com senha, não faz nada; se existe órfã sem senha
+ * (legado do link de primeiro acesso), ativa ela com a senha padrão. */
+function ensurePortalUser(resellerRow, actor) {
+  const DEFAULT_PASSWORD = '@Sexs2026';
+  let user = db.prepare("SELECT * FROM users WHERE reseller_id = ? AND role = 'revendedora'").get(resellerRow.id);
+  if (user && user.password_hash) return { username: user.username, created: false, password_set: true };
+  if (user) {
+    const { hash, salt } = auth.hashPassword(DEFAULT_PASSWORD);
+    db.prepare('UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ?').run(hash, salt, user.id);
+    logAudit({ actorUserId: actor ? actor.id : null, actorLabel: actor ? (actor.name || 'CEO') : 'Sistema',
+               action: 'reseller.portal_activated', entityType: 'reseller', entityId: resellerRow.id, details: { username: user.username } });
+    return { username: user.username, created: false, password_set: true, activated: true };
+  }
+  const firstName = String(resellerRow.name).split(' ')[0]
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  let username = firstName;
+  let n = 1;
+  while (db.prepare('SELECT id FROM users WHERE username = ?').get(username)) { n += 1; username = `${firstName}${n}`; }
+  const { hash, salt } = auth.hashPassword(DEFAULT_PASSWORD);
+  const info = db.prepare('INSERT INTO users (name, username, role, reseller_id, password_hash, password_salt) VALUES (?,?,?,?,?,?)')
+    .run(resellerRow.name, username, 'revendedora', resellerRow.id, hash, salt);
+  logAudit({ actorUserId: actor ? actor.id : null, actorLabel: actor ? (actor.name || 'CEO') : 'Sistema',
+             action: 'reseller.portal_created', entityType: 'reseller', entityId: resellerRow.id, details: { name: resellerRow.name, username } });
+  return { username, created: true, user_id: Number(info.lastInsertRowid), password_set: true };
 }
 
 function getResellerByUserId(userId) {
@@ -247,4 +279,4 @@ function setCommission(resellerId, commissionPct, actorUser) {
   return db.prepare('SELECT * FROM resellers WHERE id = ?').get(resellerId);
 }
 
-module.exports = { listResellers, getResellerByUserId, executeContratarRevendedora, handleMarinaMessage, regenerateFirstAccess, setCommission };
+module.exports = { listResellers, getResellerByUserId, ensurePortalUser, executeContratarRevendedora, handleMarinaMessage, regenerateFirstAccess, setCommission };
