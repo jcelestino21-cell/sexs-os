@@ -70,6 +70,13 @@ db.exec(`CREATE TABLE IF NOT EXISTS settlement_dismissals (
   created_by INTEGER REFERENCES users(id),
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 )`);
+// Cliques do link-da-bio (sexo? não: página /bio). Upsert por (dia, link) — leve, sem rows por clique.
+db.exec(`CREATE TABLE IF NOT EXISTS bio_clicks (
+  day TEXT NOT NULL,
+  link TEXT NOT NULL,
+  clicks INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (day, link)
+)`);
 // Baixa de despesa fixa por mês (✓ paguei). UNIQUE evita marcar a mesma conta duas vezes.
 db.exec(`CREATE TABLE IF NOT EXISTS fixed_expense_payments (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -2408,7 +2415,7 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
-  if (pathname.startsWith('/api/') || pathname === '/health' || pathname === '/healthz' || pathname === '/ready' || pathname === '/catalogo' || pathname === '/app') {
+  if (pathname.startsWith('/api/') || pathname === '/health' || pathname === '/healthz' || pathname === '/ready' || pathname === '/catalogo' || pathname === '/bio' || pathname === '/app') {
     let match = router.match(req.method, pathname);
 
     // FASE 10.5 — Fallback: se a rota só existe como POST mas chegou como GET
@@ -3577,6 +3584,38 @@ router.get('/catalogo', (req, res) => {
   res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
   res.end(html);
 });
+
+// 🔗 Link da bio (página pública estilo Instabio — catálogo, central e revendedoras ativas)
+router.get('/bio', (req, res) => {
+  try {
+    const html = require('fs').readFileSync(path.join(__dirname, 'public', 'bio.html'), 'utf8');
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
+    res.end(html);
+  } catch (e) {
+    res.writeHead(503, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Página indisponível no momento.');
+  }
+});
+
+router.post('/api/bio/click', async (req, res) => {
+  try {
+    const b = await readJsonBody(req);
+    const link = String(b.link || '').slice(0, 40);
+    if (!/^(catalogo|ceo|revender|revendedora:[0-9]{1,9})$/.test(link)) return sendJson(res, 400, { error: 'link inválido' });
+    const day = new Date().toISOString().slice(0, 10);
+    db.prepare(`INSERT INTO bio_clicks (day, link, clicks) VALUES (?, ?, 1)
+                ON CONFLICT(day, link) DO UPDATE SET clicks = clicks + 1`).run(day, link);
+    sendJson(res, 200, { ok: true });
+  } catch (e) { sendJson(res, 400, { error: e.message }); }
+});
+
+router.get('/api/bio/stats', requireAuth((req, res) => {
+  try {
+    const rows = db.prepare("SELECT link, SUM(clicks) AS clicks, MAX(day) AS last_day FROM bio_clicks WHERE day >= date('now','-30 days') GROUP BY link ORDER BY clicks DESC").all();
+    const total = rows.reduce((a, r) => a + r.clicks, 0);
+    sendJson(res, 200, { days: 30, total_clicks: total, by_link: rows });
+  } catch (e) { sendJson(res, 400, { error: e.message }); }
+}, { roles: ['ceo'] }));
 
 router.get('/app', async (req, res) => {
   const urlObj = new URL(req.url, 'http://localhost');

@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>SexS — Link da bio</title>
+<meta name="description" content="Catálogo, atendimento central e revendedoras SexS — tudo num lugar só. Sertãozinho-SP." />
+<meta property="og:title" content="SexS — Link da bio" />
+<meta property="og:description" content="Veja o catálogo, fale com a central ou escolha sua revendedora." />
+<meta property="og:image" content="https://sexs-os.onrender.com/logo-lg.png" />
+<meta property="og:type" content="website" />
+<link rel="icon" href="/favicon.png" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@500;600;700&family=DM+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+<style>
+:root{
+  --ink:#0C0F14; --ink2:#141922; --card:#181C1F; --line:#2A2F38;
+  --rose:#FF2F9D; --rose-soft:#EFA9C8; --rose-dim:rgba(255,47,157,.12);
+  --txt:#FFFFFF; --txt2:#A8A8AD; --wa:#25D366;
+  --shadow:0 10px 30px rgba(0,0,0,.45);
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--ink);color:var(--txt);line-height:1.55;-webkit-font-smoothing:antialiased;
+  font-family:'DM Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
+  background-image:radial-gradient(900px 420px at 50% -80px, rgba(255,47,157,.16), transparent 60%)}
+.wrap{max-width:520px;margin:0 auto;padding:34px 18px 56px}
+.head{text-align:center}
+.head img{height:64px;opacity:.97}
+h1{font-family:'Playfair Display',Georgia,serif;font-weight:600;font-size:30px;margin:10px 0 4px;letter-spacing:.3px}
+h1 em{font-style:italic;color:var(--rose)}
+.sub{color:var(--txt2);font-size:13.5px;margin:0 0 22px}
+.btn{display:flex;align-items:center;gap:12px;width:100%;text-decoration:none;color:var(--txt);
+  background:var(--card);border:1px solid var(--line);border-radius:14px;padding:13px 16px;margin-bottom:11px;
+  box-shadow:var(--shadow);transition:transform .08s ease,border-color .15s ease}
+.btn:active{transform:scale(.985)}
+.btn:hover{border-color:var(--rose)}
+.btn .ic{font-size:20px;line-height:1;flex:none}
+.btn .tx{flex:1;min-width:0}
+.btn .t1{font-weight:600;font-size:15px}
+.btn .t2{font-size:12px;color:var(--txt2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.btn.primary{background:linear-gradient(135deg,rgba(255,47,157,.24),rgba(255,47,157,.07));border-color:rgba(255,47,157,.55)}
+.btn.wa .ic{color:var(--wa)}
+.sec{display:flex;align-items:center;gap:10px;margin:26px 2px 12px}
+.sec .ln{flex:1;height:1px;background:var(--line)}
+.sec .tt{font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--rose-soft)}
+.rev{display:flex;align-items:center;gap:11px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 12px;margin-bottom:9px}
+.rev .av{flex:none;width:40px;height:40px;border-radius:50%;display:grid;place-items:center;font-weight:700;font-size:16px;color:#fff;border:1.5px solid rgba(255,255,255,.22)}
+.rev .nm{flex:1;min-width:0}
+.rev .n1{font-weight:600;font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rev .n2{font-size:11.5px;color:var(--txt2)}
+.rev a.wa{flex:none;text-decoration:none;color:#0b1410;background:var(--wa);font-weight:700;font-size:12.5px;
+  border-radius:10px;padding:8px 12px;display:inline-flex;gap:6px;align-items:center}
+.rev a.wa.off{background:var(--ink2);color:var(--txt2);pointer-events:none}
+.foot{text-align:center;color:var(--txt2);font-size:11.5px;margin-top:26px;line-height:1.7}
+.foot b{color:var(--rose-soft)}
+.skel{opacity:.45}
+@media (max-width:360px){h1{font-size:26px}.rev a.wa{padding:8px 9px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="head">
+    <img src="/logo-lg.png" alt="SexS" />
+    <h1 id="ttl">Sex<em>S</em></h1>
+    <p class="sub" id="tag">Escolha por onde falar com a gente 👇</p>
+  </div>
+
+  <div id="stack" class="skel">
+    <a class="btn primary" id="bCat" href="/catalogo" data-click="catalogo"><span class="ic">🛍️</span><span class="tx"><span class="t1">Ver o catálogo completo</span><span class="t2">preços, novidades e o que tem pronto hoje</span></span></a>
+  </div>
+
+  <div id="revSec" hidden>
+    <div class="sec"><span class="ln"></span><span class="tt">Nossas revendedoras</span><span class="ln"></span></div>
+    <div id="revList"></div>
+  </div>
+
+  <div class="foot" id="foot">SexS · Sertãozinho-SP<br><b>atendimento com total discrição</b> — nada do seu nome aparece 😉</div>
+</div>
+<script>
+(function(){
+  var esc = function(s){ return String(s==null?'':s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); };
+  var click = function(id){ try { fetch('/api/bio/click',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({link:id}),keepalive:true}); } catch(e){} };
+  var wa = function(num,msg){ return 'https://wa.me/'+num+'?text='+encodeURIComponent(msg); };
+  var HUES=[330,265,205,160,45,15,290,320,190,35];
+
+  fetch('/api/public/catalog',{cache:'no-store'}).then(function(r){ return r.json(); }).then(function(d){
+    document.getElementById('stack').classList.remove('skel');
+    var brand = d.brand || 'SexS';
+    var stack = document.getElementById('stack');
+    var c = d.contact || {};
+    var html = stack.innerHTML;
+
+    if (c.whatsapp) {
+      html += '<a class="btn wa" href="'+wa(c.whatsapp,(c.greeting?'Oi '+esc(c.greeting)+'! ':'')+'Vim do link da bio da '+brand+' e quero ver os produtos 😍')+'" data-click="ceo"><span class="ic">💬</span><span class="tx"><span class="t1">Falar com a '+(c.greeting||'central')+' (central)</span><span class="t2">dúvidas, encomenda e entrega</span></span></a>';
+      var msg = d.contact.work_with_us_message || 'Tenho interesse em fazer parte da equipe';
+      html += '<a class="btn" href="'+wa(c.whatsapp, msg)+'" data-click="revender"><span class="ic">❤️</span><span class="tx"><span class="t1">Quero revender com a '+brand+'</span><span class="t2">chame no WhatsApp e comece no próximo kit</span></span></a>';
+    }
+    stack.innerHTML = html;
+
+    var revs = (d.resellers||[]).filter(function(r){ return r.name; });
+    if (revs.length) {
+      document.getElementById('revSec').hidden = false;
+      var list = revs.map(function(r,i){
+        var hue = HUES[(r.id||i)%HUES.length];
+        var ini = String(r.name).trim().charAt(0).toUpperCase();
+        var btn = r.whatsapp
+          ? '<a class="wa" href="'+wa(r.whatsapp,'Oi '+(r.greeting||r.name)+'! Vi a '+brand+' no link da bio e quero ver os produtos. Pode me ajudar?')+'" data-click="revendedora:'+r.id+'">💬 WhatsApp</a>'
+          : '<a class="wa off">em breve</a>';
+        return '<div class="rev"><span class="av" style="background:hsl('+hue+' 62% 32%)">'+esc(ini)+'</span>'
+             + '<span class="nm"><span class="n1">'+esc(r.name)+'</span><span class="n2">atende pelo WhatsApp</span></span>'+btn+'</div>';
+      }).join('');
+      document.getElementById('revList').innerHTML = list;
+    }
+  }).catch(function(){
+    document.getElementById('stack').classList.remove('skel');
+    document.getElementById('tag').textContent = 'Estamos atualizando a vitrine — fale pelo catálogo ou tente de novo em instantes.';
+  });
+
+  document.addEventListener('click', function(ev){
+    var a = ev.target.closest ? ev.target.closest('[data-click]') : null;
+    if (a) click(a.getAttribute('data-click'));
+  }, true);
+})();
+</script>
+</body>
+</html>
