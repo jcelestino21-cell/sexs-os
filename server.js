@@ -70,6 +70,15 @@ db.exec(`CREATE TABLE IF NOT EXISTS settlement_dismissals (
   created_by INTEGER REFERENCES users(id),
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 )`);
+// Baixa de despesa fixa por mês (✓ paguei). UNIQUE evita marcar a mesma conta duas vezes.
+db.exec(`CREATE TABLE IF NOT EXISTS fixed_expense_payments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  fixed_expense_id INTEGER NOT NULL REFERENCES fixed_expenses(id),
+  month TEXT NOT NULL,
+  paid_at TEXT NOT NULL DEFAULT (datetime('now')),
+  created_by INTEGER REFERENCES users(id),
+  UNIQUE(fixed_expense_id, month)
+)`);
 db.exec(`CREATE TABLE IF NOT EXISTS fixed_expenses (
   id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, amount_cents INTEGER NOT NULL,
   due_day INTEGER NOT NULL CHECK(due_day BETWEEN 1 AND 31), active INTEGER NOT NULL DEFAULT 1,
@@ -1942,10 +1951,67 @@ router.get('/api/financial/expenses', requireCapability('financial:read', (req, 
   sendJson(res, 200, { expenses: financeService.listExpenses() });
 }));
 router.get('/api/financial/fixed-expenses', requireCapability('financial:read', (req,res) => {
-  sendJson(res, 200, { expenses: db.prepare('SELECT * FROM fixed_expenses WHERE active=1 ORDER BY due_day, name').all() });
+  try {
+    const url = new URL(req.url, 'http://local');
+    let m = String(url.searchParams.get('month') || '').trim();
+    if (!/^\d{4}-\d{2}$/.test(m)) m = new Date().toISOString().slice(0, 7);
+    const expenses = db.prepare(`
+      SELECT e.*, (SELECT p.paid_at FROM fixed_expense_payments p WHERE p.fixed_expense_id = e.id AND p.month = ?) AS paid_at
+      FROM fixed_expenses e WHERE e.active = 1 ORDER BY e.due_day, e.name`).all(m);
+    sendJson(res, 200, { month: m, expenses: expenses.map(e => ({ ...e, paid: !!e.paid_at })) });
+  } catch (e) { sendJson(res, 400, { error: e.message }); }
 }));
 router.post('/api/financial/fixed-expenses', requireCapability('financial:write', async (req,res) => {
   try { const b=await readJsonBody(req); const name=String(b.name||'').trim(); const amount=Math.round(Number(b.amount_cents)); const day=Number(b.due_day); if(!name||!amount||day<1||day>31) throw new Error('Informe nome, valor e dia de vencimento válidos.'); const x=db.prepare('INSERT INTO fixed_expenses (name,amount_cents,due_day,created_by) VALUES (?,?,?,?)').run(name,amount,day,req.user.id); sendJson(res,200,{expense:db.prepare('SELECT * FROM fixed_expenses WHERE id=?').get(x.lastInsertRowid)}); } catch(e){sendJson(res,400,{error:e.message});}
+}));
+
+// ✓ paguei / ↺ desfazer — toggle do pagamento da fixa no mês (12ª regra da casa: nada é
+// apagado por trás; desfazer só remove a marca, o histórico de auditoria fica).
+router.post('/api/financial/fixed-expenses/:id/pay', requireCapability('financial:write', async (req, res, params) => {
+  try {
+    const id = Number((params || {}).id);
+    const exp = db.prepare('SELECT * FROM fixed_expenses WHERE id = ?').get(id);
+    if (!exp || !exp.active) return sendJson(res, 404, { error: 'despesa não encontrada' });
+    const b = await readJsonBody(req);
+    let m = String(b.month || '').trim();
+    if (!/^\d{4}-\d{2}$/.test(m)) m = new Date().toISOString().slice(0, 7);
+    const cur = db.prepare('SELECT 1 AS x FROM fixed_expense_payments WHERE fixed_expense_id = ? AND month = ?').get(id, m);
+    if (cur) db.prepare('DELETE FROM fixed_expense_payments WHERE fixed_expense_id = ? AND month = ?').run(id, m);
+    else db.prepare('INSERT INTO fixed_expense_payments (fixed_expense_id, month, created_by) VALUES (?,?,?)').run(id, m, req.user.id);
+    logAudit({ actorUserId: req.user.id, actorLabel: req.user.name, action: cur ? 'fixed_expense.unpaid' : 'fixed_expense.paid', entityType: 'fixed_expense', entityId: id,
+               details: { month: m, name: exp.name, amount_cents: exp.amount_cents } });
+    sendJson(res, 200, { ok: true, paid: !cur, month: m });
+  } catch (e) { sendJson(res, 400, { error: e.message }); }
+}));
+
+router.post('/api/financial/fixed-expenses/:id/update', requireCapability('financial:write', async (req, res, params) => {
+  try {
+    const id = Number((params || {}).id);
+    const exp = db.prepare('SELECT * FROM fixed_expenses WHERE id = ?').get(id);
+    if (!exp) return sendJson(res, 404, { error: 'despesa não encontrada' });
+    const b = await readJsonBody(req);
+    const name = b.name !== undefined && String(b.name).trim() ? String(b.name).trim().slice(0, 80) : exp.name;
+    const amount = b.amount_cents !== undefined ? Math.round(Number(b.amount_cents)) : exp.amount_cents;
+    const day = b.due_day !== undefined ? Number(b.due_day) : exp.due_day;
+    if (!(amount > 0)) return sendJson(res, 400, { error: 'valor deve ser maior que zero' });
+    if (!(day >= 1 && day <= 31)) return sendJson(res, 400, { error: 'dia de vencimento deve ser 1-31' });
+    db.prepare('UPDATE fixed_expenses SET name=?, amount_cents=?, due_day=? WHERE id=?').run(name, amount, day, id);
+    logAudit({ actorUserId: req.user.id, actorLabel: req.user.name, action: 'fixed_expense.updated', entityType: 'fixed_expense', entityId: id,
+               details: { before: { name: exp.name, amount_cents: exp.amount_cents, due_day: exp.due_day }, after: { name, amount_cents: amount, due_day: day } } });
+    sendJson(res, 200, { ok: true });
+  } catch (e) { sendJson(res, 400, { error: e.message }); }
+}));
+
+router.post('/api/financial/fixed-expenses/:id/deactivate', requireCapability('financial:write', (req, res, params) => {
+  try {
+    const id = Number((params || {}).id);
+    const exp = db.prepare('SELECT * FROM fixed_expenses WHERE id = ?').get(id);
+    if (!exp) return sendJson(res, 404, { error: 'despesa não encontrada' });
+    db.prepare('UPDATE fixed_expenses SET active = 0 WHERE id = ?').run(id);
+    logAudit({ actorUserId: req.user.id, actorLabel: req.user.name, action: 'fixed_expense.deactivated', entityType: 'fixed_expense', entityId: id,
+               details: { name: exp.name, amount_cents: exp.amount_cents } });
+    sendJson(res, 200, { ok: true });
+  } catch (e) { sendJson(res, 400, { error: e.message }); }
 }));
 
 router.get('/api/financial/commission-payments', requireCapability('financial:read', (req, res) => {
