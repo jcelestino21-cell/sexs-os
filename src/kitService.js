@@ -1039,9 +1039,50 @@ function reverseSale({ kitSaleId, actorUser, note, asCeo = false }) {
   };
 }
 
+/** Desfaz um kit inteiro (a CEO usou quando o force-delete da rota deixou um zombie em
+ * produção: sem transação, os itens morriam mas o kit ficava, porque pedidos apontavam
+ * pra ele). Ordem: devolve estoque do que estava em mãos, libera reservas, DESVINCULA
+ * pedidos (kit_id é nullable — o pedido continua existindo, só para de apontar pro kit
+ * morto), apaga vendas/conciliações/fechamentos/itens e por fim o kit. Tudo numa
+ * transação: ou faz inteiro, ou não faz nada. */
+function forceDeleteKit(kitId, actor) {
+  const kit = getKit(kitId);
+  if (!kit) throw new Error('Kit não encontrado');
+  const out = { kit_id: kitId, returned_units: 0, orders_unlinked: 0 };
+  db.exec('BEGIN');
+  try {
+    if (['entregue', 'aguardando_fechamento', 'encerrado'].includes(kit.status)) {
+      for (const item of kit.items) {
+        const qty = item.quantity_delivered || item.quantity_suggested || 0;
+        if (qty > 0) {
+          const bal = db.prepare('SELECT COALESCE(SUM(quantity),0) as b FROM stock_movements WHERE product_id = ?').get(item.product_id).b;
+          db.prepare(`INSERT INTO stock_movements (product_id, type, quantity, balance_after, reason, created_by)
+                      VALUES (?, 'retorno_kit', ?, ?, 'Retorno kit #' || ? || ' (desfeito pela CEO)', ?)`)
+            .run(item.product_id, qty, bal + qty, kitId, actor ? actor.id : null);
+          out.returned_units += qty;
+        }
+      }
+    }
+    db.prepare("UPDATE stock_reservations SET status = 'liberada' WHERE kit_id = ?").run(kitId);
+    out.orders_unlinked = db.prepare(`UPDATE reseller_orders SET kit_id = NULL, updated_at = datetime('now') WHERE kit_id = ?`).run(kitId).changes;
+    const itemIds = db.prepare('SELECT id FROM kit_items WHERE kit_id = ?').all(kitId).map((r) => r.id);
+    if (itemIds.length) {
+      const ph = itemIds.map(() => '?').join(',');
+      db.prepare(`DELETE FROM kit_sales WHERE kit_item_id IN (${ph})`).run(...itemIds);
+      db.prepare(`DELETE FROM kit_item_reconciliations WHERE kit_item_id IN (${ph})`).run(...itemIds);
+    }
+    db.prepare('DELETE FROM kit_closures WHERE kit_id = ?').run(kitId);
+    db.prepare('DELETE FROM kit_items WHERE kit_id = ?').run(kitId);
+    db.prepare('DELETE FROM kits WHERE id = ?').run(kitId);
+    db.exec('COMMIT');
+  } catch (e) { try { db.exec('ROLLBACK'); } catch (_) {} throw e; }
+  if (actor) logAudit({ actorUserId: actor.id, actorLabel: actor.name || 'ceo', action: 'kit_force_delete', entityType: 'kit', entityId: kitId, details: out });
+  return out;
+}
+
 module.exports = {
   getKit, listKits, suggestKit, ensureStockReservation, companyAvailableBalance, approveKit, rejectKit, cancelApprovedKit, startPreparation, confirmDelivery,
   informSale, decideSale, reverseSale, addDeliveredItem, reassignKitItemUnits, reattributeItemToClosedKit, requestClosure, reopenClosure, approveClosure, pendingSalesForReview,
-  getReconciliationDraft, saveReconciliationItem,
+  getReconciliationDraft, saveReconciliationItem, forceDeleteKit,
   rankingFull, rankingForReseller,
 };

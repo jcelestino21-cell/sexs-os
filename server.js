@@ -1117,39 +1117,11 @@ router.post('/api/kits/:id/reconciliation/:itemId', requireAuth(async (req, res,
 }, { roles: ['ceo'] }));
 
 // ADMIN: Force delete a kit (remove all related data)
-router.post('/api/kits/:id/force-delete', requireAuth(async (req, res, params) => {
+router.post('/api/kits/:id/force-delete', requireAuth((req, res, params) => {
+  // regra de 26/11: finalizar/pagar e afins só com autorização dela — o botão da tela
+  // pede confirmação; a lógica mora em kitService.forceDeleteKit (transacional, testada).
   try {
-    const kitId = Number(params.id);
-    const kit = kitService.getKit(kitId);
-    if (!kit) return sendJson(res, 404, { error: 'Kit não encontrado' });
-    
-    // Return stock if kit was delivered
-    if (['entregue', 'aguardando_fechamento', 'encerrado'].includes(kit.status)) {
-      for (const item of kit.items) {
-        const qty = item.quantity_delivered || item.quantity_suggested || 0;
-        if (qty > 0) {
-          const bal = db.prepare('SELECT COALESCE(SUM(quantity),0) as b FROM stock_movements WHERE product_id = ?').get(item.product_id).b;
-          db.prepare('INSERT INTO stock_movements (product_id, type, quantity, balance_after, reason, created_by) VALUES (?,?,?,?,?,?)')
-            .run(item.product_id, 'retorno_kit', qty, bal + qty, 'Retorno kit #' + kitId + ' (deletado)', req.user.id);
-        }
-      }
-    }
-    
-    // Release reservations
-    db.prepare("UPDATE stock_reservations SET status = 'liberada' WHERE kit_id = ?").run(kitId);
-    
-    // Delete all related data
-    const kitItemIds = db.prepare("SELECT id FROM kit_items WHERE kit_id = ?").all(kitId).map(r => r.id);
-    if (kitItemIds.length > 0) {
-      const placeholders = kitItemIds.map(() => '?').join(',');
-      db.prepare("DELETE FROM kit_sales WHERE kit_item_id IN (" + placeholders + ")").run(...kitItemIds);
-      db.prepare("DELETE FROM kit_item_reconciliations WHERE kit_item_id IN (" + placeholders + ")").run(...kitItemIds);
-    }
-    db.prepare("DELETE FROM kit_closures WHERE kit_id = ?").run(kitId);
-    db.prepare("DELETE FROM kit_items WHERE kit_id = ?").run(kitId);
-    db.prepare("DELETE FROM kits WHERE id = ?").run(kitId);
-    
-    sendJson(res, 200, { ok: true, message: 'Kit #' + kitId + ' deletado com sucesso' });
+    sendJson(res, 200, { ok: true, ...kitService.forceDeleteKit(Number(params.id), req.user) });
   } catch (e) { sendJson(res, 400, { error: e.message }); }
 }, { roles: ['ceo'] }));
 
