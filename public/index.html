@@ -1290,6 +1290,16 @@ async function deleteLedger(id) {
   try { await api('/api/financial/cash-ledger/' + id + '/delete', { method: 'POST', body: '{}' }); renderFinancial(); }
   catch(e) { toast('Erro: ' + e.message); }
 }
+async function gerarPixCobranca(kitId, resellerId, resellerName) {
+  try {
+    var d = await api('/api/financial/acerto-cobranca', { method: 'POST', body: JSON.stringify({ reseller_id: resellerId, kit_id: kitId }) });
+    var ta = document.createElement('textarea'); ta.value = d.code; document.body.appendChild(ta);
+    var txt = 'Pix de R$ ' + (d.amount_cents/100).toFixed(2).replace('.',',') + ' para ' + resellerName + ' copiado!';
+    try { await navigator.clipboard.writeText(d.code); } catch(e) { ta.select(); document.execCommand('copy'); }
+    ta.remove();
+    toast(txt, 'ok');
+  } catch(e) { toast('Erro: ' + e.message); }
+}
 async function settleKit(kitId, resellerId, resellerName, openCents) {
   var ans = prompt('Quanto a ' + resellerName + ' repassou? (R$ — ' + (openCents/100).toFixed(2).replace('.', ',') + ' é o valor total em aberto)', (openCents/100).toFixed(2).replace('.', ','));
   if (ans === null) return;
@@ -2255,6 +2265,7 @@ async function renderFinancial() {
       return '<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--bd)">' +
         '<span style="flex:1;font-size:12.5px"><b>' + esc(r.reseller) + '</b> <span style="color:var(--t3);font-size:10px">acerto do kit #' + r.kit_id + '</span></span>' +
         '<span style="font-weight:700;color:#4ade80;font-size:12.5px">+ ' + f(r.open_cents) + '</span>' +
+        '<button class="btn-sm" style="padding:2px 8px" title="gerar Pix copia-e-cola com o valor desta menina" onclick="gerarPixCobranca(' + r.kit_id + ',' + r.reseller_id + ',\'' + esc(r.reseller) + '\')">💸 pix</button>' +
         '<button class="btn-sm ok" style="padding:2px 8px" onclick="settleKit(' + r.kit_id + ',' + r.reseller_id + ',\'' + esc(r.reseller) + '\',' + r.open_cents + ')">✓ recebi</button>' +
         '<button class="btn-sm" style="padding:2px 8px" title="tirar do caderno (ciclo antigo, nada perdoado — só fora da lista)" onclick="dismissSettlement(' + r.kit_id + ')">✕</button>' +
       '</div>';
@@ -3295,8 +3306,35 @@ function renderPortal() {
   var root = $('#app');
   root.innerHTML = '<div class="hdr"><div class="hdr-brand"><img src="/logo-sm.png" alt="SexS" class="hdr-logo" /><div><div class="hdr-title">Portal da Revendedora</div><div class="hdr-sub">Bem-vinda, '+esc(S.user.name)+'</div></div></div><button class="logout" onclick="logout()">sair</button></div>' +
     '<div class="tabs"><button class="tab active" onclick="switchPortalTab(\'kits\')">📦 Meus Kits</button><button class="tab" onclick="switchPortalTab(\'sales\')">📊 Minhas Vendas</button><button class="tab" onclick="switchPortalTab(\'catalog\')">🛍️ Catálogo</button><button class="tab" onclick="switchPortalTab(\'orders\')">📋 Pedidos</button><button class="tab" onclick="switchPortalTab(\'ranking\')">🏆 Ranking</button><button class="tab" onclick="switchPortalTab(\'tips\')">💡 Dicas</button></div>' +
+    '<div id="portal-acerto"></div>' +
     '<div id="portal-kits" class="view active"></div><div id="portal-sales" class="view"></div><div id="portal-catalog" class="view"></div><div id="portal-orders" class="view"></div><div id="portal-messages" class="view"></div><div id="portal-ranking" class="view"></div><div id="portal-tips" class="view"></div>';
   renderPortalKits();
+  loadPortalAcerto();
+}
+
+async function loadPortalAcerto() {
+  var el = $('#portal-acerto'); if(!el) return;
+  try {
+    var d = await api('/api/portal/acerto', {token: S.token});
+    if (!d.open_cents) { el.innerHTML = ''; return; }
+    var kitsTxt = d.items.map(function(r){ return 'kit #' + r.kit_id + ' (ciclo ' + (r.cycle_number||'-') + '): ' + f(r.open_cents); }).join(' · ');
+    var pixBtn = d.pix ? '<button class="btn-sm ok" style="margin-top:8px" onclick="copiarPixAcerto()">📋 Copiar Pix com o valor' +
+      ' <span style="font-weight:400;font-size:11px">(R$ ' + (d.open_cents/100).toFixed(2).replace('.',',') + ')</span></button>' +
+      '<div style="font-size:11px;color:var(--t3);margin-top:6px">Pix (CNPJ): ' + d.pix.key_display + ' — abre em qualquer banco, o valor já vai certinho.</div>' +
+      '<textarea id="pixAcertoCode" style="position:absolute;left:-9999px">' + d.pix.code + '</textarea>' : '';
+    el.innerHTML = '<div class="panel" style="border:1.5px solid var(--rose);background:linear-gradient(135deg,rgba(255,47,157,.10),transparent)">' +
+      '<div style="display:flex;gap:10px;align-items:flex-start"><span style="font-size:20px">💸</span><div style="flex:1">' +
+      '<div style="font-weight:700">Você tem um acerto para enviar para a SexS</div>' +
+      '<div style="font-size:16px;font-weight:700;color:var(--rose);margin:2px 0">R$ ' + (d.open_cents/100).toFixed(2).replace('.',',') + '</div>' +
+      '<div style="font-size:12px;color:var(--t2)">' + esc(kitsTxt) + '</div>' +
+      '<div style="font-size:11.5px;color:var(--t3);margin-top:4px">Este card some assim que a CEO der a baixa no sistema.</div>' +
+      pixBtn + '</div></div></div>';
+  } catch(e) { el.innerHTML = ''; }
+}
+async function copiarPixAcerto() {
+  var t = $('#pixAcertoCode'); if(!t) return;
+  try { await navigator.clipboard.writeText(t.value); toast('Pix copiado! Cola no banco e paga ✓','ok'); }
+  catch(e) { t.style.position='static'; t.focus(); t.select(); toast('Copia o código destacado (Ctrl+C)','warn'); }
 }
 
 function switchPortalTab(tab) {

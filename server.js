@@ -11,6 +11,7 @@ loadEnv();
 
 // FASE 10.5 — Backup automático: restaurar banco antes de qualquer coisa
 const backupService = require('./src/backupService');
+const pix = require('./src/pix');
 
 const db = require('./db');
 const Router = require('./src/router');
@@ -2018,6 +2019,46 @@ router.post('/api/financial/fixed-expenses/:id/deactivate', requireCapability('f
     logAudit({ actorUserId: req.user.id, actorLabel: req.user.name, action: 'fixed_expense.deactivated', entityType: 'fixed_expense', entityId: id,
                details: { name: exp.name, amount_cents: exp.amount_cents } });
     sendJson(res, 200, { ok: true });
+  } catch (e) { sendJson(res, 400, { error: e.message }); }
+}));
+
+// 💸 cobrança Pix do acerto: payload BR Code com o valor travado (gerei na hora, nada
+// gravado — o registro de pagamento continua sendo a baixa da CEO no caderno).
+function openSettlementsFor(db, resellerId) {
+  return db.prepare(`
+    SELECT kc.kit_id, k.cycle_number, kc.total_due_to_sexs_cents AS due_cents,
+           COALESCE((SELECT SUM(amount_cents) FROM receivable_payments rp WHERE rp.kit_id = kc.kit_id), 0) AS paid_cents
+    FROM kit_closures kc JOIN kits k ON k.id = kc.kit_id
+    WHERE k.reseller_id = ?
+      AND kc.total_due_to_sexs_cents > COALESCE((SELECT SUM(amount_cents) FROM receivable_payments rp2 WHERE rp2.kit_id = kc.kit_id), 0)
+      AND kc.kit_id NOT IN (SELECT kit_id FROM settlement_dismissals)
+    ORDER BY kc.kit_id`).all(resellerId)
+    .map(r => ({ ...r, open_cents: r.due_cents - r.paid_cents }));
+}
+
+router.get('/api/portal/acerto', requireReseller((req, res) => {
+  try {
+    const items = openSettlementsFor(db, req.user.reseller_id);
+    const total = items.reduce((a, r) => a + r.open_cents, 0);
+    const who = db.prepare('SELECT name FROM resellers WHERE id = ?').get(req.user.reseller_id);
+    const pixData = total > 0 ? pix.cobrancaAcerto(db, { resellerName: who && who.name, amountCents: total, txid: 'ACERTO' + req.user.reseller_id }) : null;
+    sendJson(res, 200, { open_cents: total, items, pix: pixData });
+  } catch (e) { sendJson(res, 400, { error: e.message }); }
+}));
+
+router.post('/api/financial/acerto-cobranca', requireCapability('financial:write', async (req, res) => {
+  try {
+    const b = await readJsonBody(req);
+    const rid = Number(b.reseller_id);
+    if (!rid) return sendJson(res, 400, { error: 'reseller_id é obrigatório' });
+    let items = openSettlementsFor(db, rid);
+    if (b.kit_id) items = items.filter(r => r.kit_id === Number(b.kit_id));
+    const total = items.reduce((a, r) => a + r.open_cents, 0);
+    if (!(total > 0)) return sendJson(res, 400, { error: 'não há valor em aberto para essa cobrança' });
+    const who = db.prepare('SELECT name FROM resellers WHERE id = ?').get(rid);
+    const pixData = pix.cobrancaAcerto(db, { resellerName: who && who.name, amountCents: total, txid: b.kit_id ? ('KIT' + Number(b.kit_id)) : ('ACERTO' + rid) });
+    if (!pixData) return sendJson(res, 400, { error: 'cadastre o CNPJ da empresa (52.841.367/0001-29) em Configurações → Empresa para gerar o Pix' });
+    sendJson(res, 200, { amount_cents: total, ...pixData });
   } catch (e) { sendJson(res, 400, { error: e.message }); }
 }));
 
