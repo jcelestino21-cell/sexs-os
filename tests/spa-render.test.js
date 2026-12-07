@@ -1,0 +1,136 @@
+'use strict';
+/**
+ * Render-exec smoke do SPA (a tela é um string-concat gigante; grep nenhum pega
+ * ReferenceError de ordem de variável — foi assim que 'kitsTxt' (card do acerto) e
+ * 'lojaTot' (tela de Revendedoras) quebraram em produção passando em todo o resto).
+ * Estes testes EXTRAEM a função do HTML real e a EXECUTAM com stubs: se jogar
+ * exceção ou sumir com um dado, cai aqui antes de subir.
+ */
+process.env.SEXSOS_DB_PATH = ':memory:';
+process.env.PORT = 0;
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+function extract(name) {
+  const m = html.match(new RegExp(`async function ${name}\\(\\) \\{[\\s\\S]*?\\n\\}`));
+  assert.ok(m, `função ${name} sumiu do index.html (renomeada? moveram pra outro arquivo?)`);
+  return m[0];
+}
+
+function sandbox(extra) {
+  const els = {};
+  const $ = (sel) => (els[sel] = els[sel] || { innerHTML: '' });
+  const api = (url) => {
+    const data = extra.apiMap[url] !== undefined ? extra.apiMap[url] : {};
+    const p = Promise.resolve(JSON.parse(JSON.stringify(data)));
+    p.catch = () => p; // permite o padrão `api(...).catch(f)` do SPA
+    return p;
+  };
+  const sb = {
+    window: {}, console, $, api,
+    S: { token: 'stub', user: { name: 'Teste' } }, // sessão global do SPA (login existe na página de verdade)
+    esc: (s) => String(s == null ? '' : s),
+    toast: () => {},
+    document: { getElementById: $, createElement: () => ({ style: {}, select(){}, remove(){}, value: '' }), body: { appendChild(){}, removeChild(){} } },
+    navigator: {}, location: { origin: 'https://x.test' },
+    els,
+  };
+  vm.createContext(sb);
+  return sb;
+}
+
+test('tela de Revendedoras renderiza sem exceção, com lojinha + contador (mesmo zerado)', async () => {
+  const sb = sandbox({
+    apiMap: {
+      '/api/resellers': { resellers: [
+        { id: 1, name: 'Flávia', status: 'ativa', commission_pct: 0.3, phone: '(16) 9…', store_slug: 'flavia', portal_username: 'flavia' },
+        { id: 2, name: 'Sem Loja', status: 'inativa', commission_pct: 0.25, phone: null, store_slug: null },
+      ] },
+      '/api/kits': { kits: [{ id: 39, status: 'entregue' }] },
+      '/api/store/stats': { stats: [{ id: 1, views14: 2, pedidos14: 1 }] },
+    },
+  });
+  vm.runInContext(extract('renderResellers') + '\nrenderResellers();', sb);
+  await new Promise((r) => setTimeout(r, 40));
+  const out = sb.els['#v-resellers'].innerHTML;
+  assert.ok(!out.includes('Cannot read properties'), 'a tela caiu no catch: ' + out.slice(0, 140));
+  assert.ok(out.includes('👁 2 · 💬 1'), 'contador da Flávia visível');
+  assert.ok(out.includes('lojinhas nos últimos 14 dias: 2'), 'total no cabeçalho');
+  assert.ok(out.includes('/loja/flavia'), 'link da lojinha com slug do servidor');
+  assert.ok(!out.includes('/loja/Sem'), 'inativa sem lojinha não ganha link');
+});
+
+test('tela de Revendedoras não quebra com lista VAZIA (ramo do empty-state)', async () => {
+  const sb = sandbox({ apiMap: { '/api/resellers': { resellers: [] }, '/api/kits': { kits: [] }, '/api/store/stats': { stats: [] } } });
+  vm.runInContext(extract('renderResellers') + '\nrenderResellers();', sb);
+  await new Promise((r) => setTimeout(r, 40));
+  const out = sb.els['#v-resellers'].innerHTML;
+  assert.ok(out.includes('Nenhuma revendedora'), 'empty-state renderizado');
+  assert.ok(!out.includes('Cannot read properties'), 'sem exceção no ramo vazio: ' + out.slice(0, 140));
+});
+
+test('card de acerto do portal renderiza (kits, valor e botão Pix) — o bug do kitsTxt nunca mais', async () => {
+  const sb = sandbox({
+    apiMap: {
+      '/api/portal/acerto': {
+        open_cents: 1856,
+        items: [{ kit_id: 31, cycle_number: 3, open_cents: 1856, pix: { code: '000201fake', key_display: '68.253.745/0001-04' } }],
+        pix: { code: '000201fakeTotal', key_display: '68.253.745/0001-04' },
+      },
+    },
+  });
+  vm.runInContext(extract('loadPortalAcerto') + '\nloadPortalAcerto();', sb);
+  await new Promise((r) => setTimeout(r, 40));
+  const out = sb.els['#portal-acerto'].innerHTML;
+  assert.ok(out.includes('Kit #31'), 'linha do kit');
+  assert.ok(out.includes('R$ 18,56'), 'valor formatado');
+  assert.ok(out.includes('💸 Pix'), 'botão de cópia por kit');
+  assert.ok(out.includes('Pix do total'), 'botão do total');
+});
+
+test('portal com zero pendência limpa o card (menina sem dívida não vê cobrança)', async () => {
+  const sb = sandbox({ apiMap: { '/api/portal/acerto': { open_cents: 0, items: [], pix: null } } });
+  sb.els['#portal-acerto'] = { innerHTML: '<resíduo/>' };
+  vm.runInContext(extract('loadPortalAcerto') + '\nloadPortalAcerto();', sb);
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(sb.els['#portal-acerto'].innerHTML, '');
+});
+
+test('página da lojinha pinta grade + botão "pedir no zap" a partir do payload real da rota', async () => {
+  // o <script> do loja.html é uma IIFE que chama fetch(); stubamos fetch e document.
+  const loja = fs.readFileSync(path.join(__dirname, '..', 'public', 'loja.html'), 'utf8');
+  const script = loja.match(/<script>([\s\S]*?)<\/script>/)[1];
+  const payload = {
+    ok: true, enabled: true, brand: 'SexS',
+    generated_at: new Date().toISOString(),
+    reseller: { id: 1, name: 'Flávia Silva', greeting: 'Flávia', whatsapp: '5516994181014', slug: 'flavia' },
+    categories: ['Géis'], products: [
+      { id: 12, name: 'Kuloko Gel Excitante 15g', category: 'Géis', description: 'quentinho', photo_url: '/api/product-image/12', censored: false },
+      { id: 23, name: 'Pênis Aromático 14cm', category: 'Géis', description: '', photo_url: '', censored: true },
+    ],
+    contact: { whatsapp: '5516988638987', work_with_us_message: 'Quer revender?' },
+  };
+  const els = {};
+  const $ = (id) => (els['#' + id] = els['#' + id] || { textContent: '', innerHTML: '', hidden: false, addEventListener: () => {}, querySelectorAll: () => [] });
+  const json = (v) => { const p = Promise.resolve(v); p.catch = () => p; return p; };
+  const sb = {
+    window: {}, console, Date, encodeURIComponent, JSON, String, Number, Boolean, Array, Object, RegExp, Math, Promise,
+    document: { title: '', getElementById: (id) => $(id), createElement: () => ({ style: {}, select(){}, value:'' }), body: { appendChild(){} } },
+    navigator: {}, location: { href: 'https://x.test/loja/flavia' },
+    setTimeout: (f) => 0,
+    fetch: (u) => (String(u).includes('hit') ? json({}) : json({ status: 200, json: async () => payload })),
+  };
+  vm.createContext(sb);
+  vm.runInContext(script.replace('__SLUG__', 'flavia'), sb);
+  await new Promise((r) => setTimeout(r, 60));
+  const grid = els['#grid'].innerHTML;
+  assert.ok(grid.includes('Kuloko Gel Excitante 15g'), 'produto com foto da menina na grade');
+  assert.ok(grid.includes('wa.me/5516994181014'), 'pedido cai no WhatsApp DELA');
+  assert.ok(grid.includes('foto discreta'), 'censurada mantém o cartão discreto na lojinha');
+  assert.ok(els['#h1'].innerHTML.includes('Flávia'), 'título com o nome dela');
+});

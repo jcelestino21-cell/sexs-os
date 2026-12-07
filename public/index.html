@@ -1181,11 +1181,11 @@ async function renderResellers() {
     '</div>';
     
     // Tabela de revendedoras
+    var lojaTot = { v: 0, p: 0 };
+    Object.keys(lojaStats).forEach(function(k){ lojaTot.v += lojaStats[k].views14 || 0; lojaTot.p += lojaStats[k].pedidos14 || 0; });
     var tableHtml = '<div class="panel">' +
       '<div class="st" style="margin-top:0">📋 Lista de Revendedoras<span style="font-weight:400;font-size:11px;color:var(--t3)"> · 🛍️ lojinhas nos últimos 14 dias: ' + lojaTot.v + ' visita(s) · ' + lojaTot.p + ' clique(s) de pedido</span></div>';
     
-    var lojaTot = { v: 0, p: 0 };
-    Object.keys(lojaStats).forEach(function(k){ lojaTot.v += lojaStats[k].views14 || 0; lojaTot.p += lojaStats[k].pedidos14 || 0; });
     if (resellers.length === 0) {
       tableHtml += '<div class="empty">Nenhuma revendedora cadastrada ainda.</div>';
     } else {
