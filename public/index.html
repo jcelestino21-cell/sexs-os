@@ -3060,7 +3060,7 @@ async function renderCentral() {
     else {
       grid += '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px">' + cat.products.map(function(p){
         var preco = p.promo_price_cents || p.ideal_price_cents || p.min_price_cents;
-        var img = p.photo_url ? '<img src="' + esc(p.photo_url) + '" style="width:100%;height:110px;object-fit:cover;border-radius:10px" loading="lazy"/>' : '<div style="width:100%;height:110px;border-radius:10px;background:var(--p2);display:flex;align-items:center;justify-content:center;color:var(--t3);font-size:22px"></div>';
+        var img = p.photo_url ? '<img src="' + esc(p.photo_url) + '" style="width:100%;height:110px;object-fit:cover;border-radius:10px" loading="lazy"/>' : '<div style="width:100%;height:110px;border-radius:10px;border:1px dashed var(--bds);display:flex;flex-direction:column;gap:4px;align-items:center;justify-content:center;color:var(--t3);font-size:11.5px;text-align:center"><span style="font-size:20px"></span>foto em breve</div>';
         return '<div style="background:var(--p2);border:1px solid var(--bds);border-radius:12px;padding:8px">' + img +
           '<div style="font-size:12px;font-weight:600;margin:6px 0 2px;line-height:1.25">' + esc(p.name) + '</div>' +
           '<div style="font-size:10.5px;color:var(--t3)">' + esc(p.category || '—') + ' · ' + p.depot_qty + ' un · ' + (preco ? money(preco) : 'sem preço') + '</div>' +

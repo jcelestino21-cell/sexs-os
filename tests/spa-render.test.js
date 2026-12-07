@@ -112,6 +112,7 @@ test('página da lojinha pinta grade + botão "pedir no zap" a partir do payload
     categories: ['Géis'], products: [
       { id: 12, name: 'Kuloko Gel Excitante 15g', category: 'Géis', description: 'quentinho', photo_url: '/api/product-image/12', censored: false },
       { id: 23, name: 'Pênis Aromático 14cm', category: 'Géis', description: '', photo_url: '', censored: true },
+      { id: 123, name: 'Blendy Uva', category: 'Géis', description: '', photo_url: '', censored: false },
     ],
     contact: { whatsapp: '5516988638987', work_with_us_message: 'Quer revender?' },
   };
@@ -132,6 +133,7 @@ test('página da lojinha pinta grade + botão "pedir no zap" a partir do payload
   assert.ok(grid.includes('Kuloko Gel Excitante 15g'), 'produto com foto da menina na grade');
   assert.ok(grid.includes('wa.me/5516994181014'), 'pedido cai no WhatsApp DELA');
   assert.ok(grid.includes('foto discreta'), 'censurada mantém o cartão discreto na lojinha');
+  assert.ok(grid.includes('foto em breve'), 'sem foto = cartãozinho na lojinha também');
   assert.ok(els['#h1'].innerHTML.includes('Flávia'), 'título com o nome dela');
 });
 
@@ -151,7 +153,23 @@ test('vitrine da CEO (renderCentral) pinta cards + histórico + grade sem exceç
   const out = sb.els['#v-central'].innerHTML;
   assert.ok(!out.includes('carregando'), 'a tela travou no loading');
   assert.ok(out.includes('Kuloko Central'), 'card da vitrine presente');
+  assert.ok(out.includes('foto em breve'), 'sem foto = cartãozinho igualzinho ao das lojinhas');
   assert.ok(out.includes('desfazer'), 'venda de hoje com botão desfazer');
   assert.ok(out.includes('R$ 15,00') && out.includes('R$ 10,00'), 'receita e lucro formatados');
   assert.ok(out.includes('25%'), 'régua comparativa visível');
+});
+
+test('photoState do /catalogo: os três estados com as frases irmãs das lojinhas', () => {
+  const cat = fs.readFileSync(path.join(__dirname, '..', 'public', 'catalogo.html'), 'utf8');
+  const fn = cat.match(/function photoState\(p\) \{[\s\S]*?\n\}/)[0];
+  const sb = { esc: (s) => String(s), window: {} };
+  vm.createContext(sb);
+  vm.runInContext(fn, sb);
+  const cens = sb.photoState({ censored: true, photo_url: '', name: 'X' });
+  assert.ok(cens.html.includes('foto discreta') && cens.html.includes('peça no zap'), 'censurada suave');
+  assert.ok(cens.cls.includes('censurada'));
+  const vazio = sb.photoState({ censored: false, photo_url: '', name: 'Y' });
+  assert.match(vazio.html, /foto(?:<br \/\>)?em breve/, 'sem foto = em breve');
+  const real = sb.photoState({ censored: false, photo_url: '/api/product-image/9', name: 'Z' });
+  assert.ok(real.html.includes('<img') && real.cls === '', 'com foto = img normal');
 });
