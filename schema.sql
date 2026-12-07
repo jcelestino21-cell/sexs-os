@@ -530,6 +530,15 @@ CREATE TABLE IF NOT EXISTS direct_sales (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- cliques da /bio (a rota criava isso com db.exec no boot do server.js — fora do schema,
+-- o que deixava testes/histórico órfãos do arquivo). IF NOT EXISTS = inofensivo no prod.
+CREATE TABLE IF NOT EXISTS bio_clicks (
+  day TEXT NOT NULL,
+  link TEXT NOT NULL,
+  clicks INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (day, link)
+);
+
 -- 🛍️ lojinha por revendedora: contadores diários (view = abriu o link; pedido = apertou
 -- o botão do zap num produto). product_id 0 = sem produto (visita).
 CREATE TABLE IF NOT EXISTS store_hits (
