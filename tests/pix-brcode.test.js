@@ -38,7 +38,16 @@ test('cobrança com valor: campos obrigatórios e CRC fecham', () => {
   assert.equal(f['59'], 'SEXS LTDA', 'nome sanitizado do recebedor');
   assert.ok(f['60'].includes('BARRETOS'));
   assert.ok(f['62'].includes('ACERTO2'), 'txid identifica o kit na conferência');
-  assert.equal(code.slice(-4), crc16(code.slice(0, -4)), 'CRC confere com o corpo');
+  // verificação INDEPENDENTE do CRC: reimplementado aqui, não usa a função do módulo,
+  // senão o teste circularia com o próprio bug (foi assim que passou uma vez e a
+  // validação externa do python pegou). Spec: CRC cobre tudo menos os 4 dígitos finais.
+  const body = code.slice(0, -4);
+  let crc = 0xFFFF;
+  for (let k = 0; k < body.length; k++) {
+    crc ^= body.charCodeAt(k) << 8;
+    for (let b = 0; b < 8; b++) crc = (crc & 0x8000) ? ((crc << 1) ^ 0x1021) & 0xFFFF : (crc << 1) & 0xFFFF;
+  }
+  assert.equal(code.slice(-4), crc.toString(16).toUpperCase().padStart(4, '0'), 'CRC confere com o corpo');
   assert.ok(/^[0-9A-Z.:*\-+\/%$ ]+$/i.test(code), 'só caracteres aceitos pelo EMV (espaço incluso)');
 });
 

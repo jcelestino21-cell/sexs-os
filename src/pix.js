@@ -49,9 +49,9 @@ function buildCobranca(opts) {
   p += tlv('58', 'BR')
     + tlv('59', sanitize(opts.name, 25) || 'SEXSHOP')
     + tlv('60', sanitize(opts.city, 15) || 'BARRETOS')
-    + tlv('62', tlv('05', txid.slice(0, 25)))
-    + '6304';
-  return p + crc16(p);
+    + tlv('62', tlv('05', txid.slice(0, 25)));
+  // O CRC cobre tudo até o fim do corpo + o próprio cabeçalho '6304' (crc16 anexa).
+  return p + '6304' + crc16(p);
 }
 
 /** Data para montar a cobrança a partir do banco: quem recebe, quanto, por quê. */
