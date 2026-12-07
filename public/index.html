@@ -339,6 +339,7 @@ async function renderApp() {
     if (S.user.role === 'ceo') tabs.push({k:'goals',l:'🎯 Metas'});
     if (can('stock:read')) tabs.push({k:'stock',l:'📦 Estoque'});
     
+    if (S.user.role === 'ceo') tabs.push({k:'central',l:'🛍️ Minha Vitrine'});
     if (S.user.role === 'ceo') tabs.push({k:'audit',l:'Auditoria'});
     if (S.user.role === 'ceo') tabs.push({k:'purchase',l:'🧠 Inteligência de Compra'});
     if (S.user.role === 'ceo') tabs.push({k:'coverage',l:'🗺️ Abrangência'});
@@ -398,6 +399,7 @@ function switchTab(tab) {
     financial:renderFinancial,
     goals:renderGoals,
     stock:renderStock,
+    central:renderCentral,
     kitdetails:renderKitDetails,
     resellerMsgs:renderResellerMessages,
     audit:renderAudit,
@@ -3026,6 +3028,71 @@ async function openStockInModal(productId) {
   };
 }
 
+async function renderCentral() {
+  var v = $('#v-central'); if(!v) return;
+  v.innerHTML = '<div class="panel"><div class="empty">carregando sua vitrine…</div></div>';
+  try {
+    var cat = await api('/api/central/catalog');
+    var mes = await api('/api/central/sales');
+    var t = mes.totals || {};
+    var money = function(c){ return 'R$ ' + ((c||0)/100).toFixed(2).replace('.', ','); };
+    var cards = '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:14px">' +
+      ['<div class="panel" style="margin:0;padding:14px"><div style="font-size:10px;color:var(--t3);text-transform:uppercase;letter-spacing:1px">🧾 Vendas da central · ' + esc(mes.month.split('-').reverse().join('/')) + '</div><div style="font-size:24px;font-weight:700">' + money(t.receita_cents) + '</div><div style="font-size:11px;color:var(--t3)">' + (t.qty||0) + ' un vendida(s)</div></div>',
+       '<div class="panel" style="margin:0;padding:14px"><div style="font-size:10px;color:var(--t3);text-transform:uppercase;letter-spacing:1px">💸 Lucro bruto (seu)</div><div style="font-size:24px;font-weight:700;color:#4ade80">' + money(t.lucro_bruto_cents) + '</div><div style="font-size:11px;color:var(--t3)">receita − custo de compra</div></div>',
+       '<div class="panel" style="margin:0;padding:14px"><div style="font-size:10px;color:var(--t3);text-transform:uppercase;letter-spacing:1px">📏 Base menina: 25% seria</div><div style="font-size:24px;font-weight:700;color:var(--ac)">' + money(t.ref_comissao_cents) + '</div><div style="font-size:11px;color:var(--t3)">se fosse revendedora, sobrava ' + money(t.ref_sobra_cents) + ' pra central</div></div>'
+      ].join('') + '</div>';
+    var hoje = mes.rows.filter(function(r){ return r.day === mes.today; });
+    var hist = '<div class="panel" style="margin-bottom:14px"><div class="st" style="margin-top:0">🧾 Lançadas hoje <span style="font-weight:400;font-size:11px;color:var(--t3)">(errrou? desfaz aqui — o estoque volta na hora)</span></div>';
+    if (!mes.rows.length) hist += '<div class="empty" style="padding:10px 4px">nenhuma venda no mês ainda</div>';
+    else {
+      hist += '<table><tr><th>Dia</th><th>Produto</th><th>Qtd</th><th>Unitário</th><th>Total</th><th></th></tr>';
+      mes.rows.slice(0, 40).forEach(function(r){
+        var tot = r.quantity * r.unit_sale_price_cents;
+        hist += '<tr><td>' + esc(r.day.slice(8)) + '/' + esc(r.day.slice(5,7)) + '</td><td><b>' + esc(r.product_name) + '</b></td><td>' + r.quantity + '</td><td>' + money(r.unit_sale_price_cents) + '</td><td><b>' + money(tot) + '</b></td>' +
+          '<td>' + (r.day === mes.today ? '<button class="btn-sm" style="background:var(--dg);border-color:var(--dg);color:#fff" onclick="desfazerVendaCentral(' + r.id + ')">desfazer</button>' : '') + '</td></tr>';
+      });
+      hist += '</table>';
+      if (hoje.length) hist += '<div style="font-size:11px;color:var(--t3);margin-top:6px">hoje: ' + hoje.length + ' venda(s) · ' + money(hoje.reduce(function(a,r){ return a + r.quantity*r.unit_sale_price_cents; },0)) + '</div>';
+    }
+    hist += '</div>';
+    var grid = '<div class="panel"><div class="st" style="margin-top:0">🛍️ Sua vitrine — o que está no estoque e NÃO está com revendedora <span style="font-weight:400;font-size:11px;color:var(--t3)">(' + cat.products.length + ' item(ns) pronto(s) pra girar)</span></div>';
+    if (!cat.products.length) grid += '<div class="empty">nada em mãos na central — tudo está nos kits ou o estoque zerou</div>';
+    else {
+      grid += '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px">' + cat.products.map(function(p){
+        var preco = p.promo_price_cents || p.ideal_price_cents || p.min_price_cents;
+        var img = p.photo_url ? '<img src="' + esc(p.photo_url) + '" style="width:100%;height:110px;object-fit:cover;border-radius:10px" loading="lazy"/>' : '<div style="width:100%;height:110px;border-radius:10px;background:var(--p2);display:flex;align-items:center;justify-content:center;color:var(--t3);font-size:22px"></div>';
+        return '<div style="background:var(--p2);border:1px solid var(--bds);border-radius:12px;padding:8px">' + img +
+          '<div style="font-size:12px;font-weight:600;margin:6px 0 2px;line-height:1.25">' + esc(p.name) + '</div>' +
+          '<div style="font-size:10.5px;color:var(--t3)">' + esc(p.category || '—') + ' · ' + p.depot_qty + ' un · ' + (preco ? money(preco) : 'sem preço') + '</div>' +
+          '<button class="btn-sm ok" style="margin-top:6px;width:100%" onclick="venderCentral(' + p.id + ',\'' + esc(p.name).replace(/'/g,'') + '\',' + (preco||0) + ',' + p.depot_qty + ')">vender</button></div>';
+      }).join('') + '</div>';
+    }
+    grid += '</div>';
+    v.innerHTML = '<div class="panel" style="margin-bottom:14px;padding:10px 14px;font-size:12px;color:var(--t3)">💡 É sua, não é portal: cada venda sai do <b>seu</b> estoque e entra inteira no <b>seu</b> bolso. O 25% é só a régua pra comparar com as meninas — não gera cobrança nem mexe no caderno.</div>' + cards + hist + grid;
+  } catch(e) {
+    v.innerHTML = '<div class="panel"><div class="empty">' + esc(e.message) + '</div></div>';
+  }
+}
+async function venderCentral(pid, nome, precoCents, disponivel) {
+  var q = prompt('Quantas unidades de "' + nome + '"? (em mãos: ' + disponivel + ')', '1');
+  if (q === null) return;
+  var qty = parseInt(q, 10);
+  if (!(qty > 0)) return toast('quantidade inválida', 'warn');
+  var p = prompt('Preço unitário (R$) — sugerido: ' + (precoCents/100).toFixed(2).replace('.', ','), (precoCents/100).toFixed(2).replace('.', ','));
+  if (p === null) return;
+  var cents = Math.round(parseFloat(String(p).replace(',', '.')) * 100);
+  if (!(cents > 0)) return toast('preço inválido', 'warn');
+  try {
+    var r = await api('/api/central/sale', { method: 'POST', body: JSON.stringify({ product_id: pid, quantity: qty, unit_price_cents: cents }) });
+    toast('Venda lançada ✓ sobram ' + r.balance_after + ' un' + (r.below_min ? ' · ⚠️ abaixo do seu piso' : ''), 'ok');
+    renderCentral();
+  } catch(e) { toast('Erro: ' + e.message); }
+}
+async function desfazerVendaCentral(id) {
+  if (!confirm('Desfazer esta venda e devolver o estoque?')) return;
+  try { await api('/api/central/sale-void', { method: 'POST', body: JSON.stringify({ id: id }) }); toast('desfeita ✓', 'ok'); renderCentral(); }
+  catch(e) { toast('Erro: ' + e.message); }
+}
 async function renderStock() {
   var v = $('#v-stock'); if(!v) return;
   v.innerHTML = '<div class="panel"><div class="empty">Carregando...</div></div>';

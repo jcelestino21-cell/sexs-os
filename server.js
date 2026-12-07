@@ -13,6 +13,7 @@ loadEnv();
 const backupService = require('./src/backupService');
 const pix = require('./src/pix');
 const storeLink = require('./src/storeLink');
+const centralSales = require('./src/centralSales');
 
 const db = require('./db');
 const Router = require('./src/router');
@@ -3652,6 +3653,34 @@ router.get('/bio', (req, res) => {
     res.end('Página indisponível no momento.');
   }
 });
+
+// 🛍️ Vitrine da Central (rota da CEO; nada aqui toca kits, caderno ou contas a receber)
+router.get('/api/central/catalog', requireAuth((req, res) => {
+  try { sendJson(res, 200, { products: centralSales.catalog(db) }); } catch (e) { sendJson(res, 400, { error: e.message }); }
+}, { roles: ['ceo'] }));
+
+router.post('/api/central/sale', requireAuth(async (req, res) => {
+  try {
+    const b = await readJsonBody(req);
+    sendJson(res, 200, centralSales.sell(db, {
+      productId: Number(b.product_id), quantity: b.quantity, unitPriceCents: b.unit_price_cents, actor: req.user,
+    }));
+  } catch (e) { sendJson(res, 400, { error: e.message }); }
+}, { roles: ['ceo'] }));
+
+router.get('/api/central/sales', requireAuth((req, res) => {
+  try {
+    const u = new URL(req.url, 'http://x');
+    sendJson(res, 200, centralSales.monthView(db, u.searchParams.get('month')));
+  } catch (e) { sendJson(res, 400, { error: e.message }); }
+}, { roles: ['ceo'] }));
+
+router.post('/api/central/sale-void', requireAuth(async (req, res) => {
+  try {
+    const b = await readJsonBody(req);
+    sendJson(res, 200, centralSales.voidSale(db, Number(b.id), req.user));
+  } catch (e) { sendJson(res, 400, { error: e.message }); }
+}, { roles: ['ceo'] }));
 
 // 🛍️ Lojinha por revendedora — /loja/<primeiro-nome> (a menina cola na bio do Insta e a
 // cliente abre o catálogo já filtrado no que ELA tem em mãos; pedido cai no zap DELA).

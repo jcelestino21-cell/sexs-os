@@ -515,6 +515,21 @@ CREATE TABLE IF NOT EXISTS reseller_goals (
 
 CREATE INDEX IF NOT EXISTS idx_goals_reseller_month ON reseller_goals(reseller_id, month);
 
+-- 🛍️ Vitrine da Central: vendas diretas da CEO no estoque dela (sem kit, sem portal).
+-- commission_ref_pct é SÓ régua comparativa — não gera dívida nem baixa no caderno.
+CREATE TABLE IF NOT EXISTS direct_sales (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  day TEXT NOT NULL,
+  product_id INTEGER NOT NULL REFERENCES products(id),
+  product_name TEXT NOT NULL,
+  quantity INTEGER NOT NULL,
+  unit_sale_price_cents INTEGER NOT NULL,
+  unit_cost_cents INTEGER,
+  commission_ref_pct REAL NOT NULL DEFAULT 0.25,
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 -- 🛍️ lojinha por revendedora: contadores diários (view = abriu o link; pedido = apertou
 -- o botão do zap num produto). product_id 0 = sem produto (visita).
 CREATE TABLE IF NOT EXISTS store_hits (

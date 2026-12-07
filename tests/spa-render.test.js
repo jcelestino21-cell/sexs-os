@@ -134,3 +134,24 @@ test('página da lojinha pinta grade + botão "pedir no zap" a partir do payload
   assert.ok(grid.includes('foto discreta'), 'censurada mantém o cartão discreto na lojinha');
   assert.ok(els['#h1'].innerHTML.includes('Flávia'), 'título com o nome dela');
 });
+
+test('vitrine da CEO (renderCentral) pinta cards + histórico + grade sem exceção', async () => {
+  const sb = sandbox({
+    apiMap: {
+      '/api/central/catalog': { products: [
+        { id: 1, name: 'Kuloko Central', category: 'Géis Excitantes', photo_url: '', unit: 'unidade', cost_cents: 500, ideal_price_cents: 1500, min_price_cents: 1200, promo_price_cents: null, depot_qty: 3 },
+      ] },
+      '/api/central/sales': { month: '2026-12', today: '2026-12-07', rows: [
+        { id: 9, day: '2026-12-07', product_name: 'Kuloko Central', quantity: 1, unit_sale_price_cents: 1500 },
+      ], totals: { qty: 1, receita_cents: 1500, custo_cents: 500, lucro_bruto_cents: 1000, ref_comissao_cents: 375, ref_sobra_cents: 1125 } },
+    },
+  });
+  vm.runInContext(extract('renderCentral') + '\nrenderCentral();', sb);
+  await new Promise((r) => setTimeout(r, 50));
+  const out = sb.els['#v-central'].innerHTML;
+  assert.ok(!out.includes('carregando'), 'a tela travou no loading');
+  assert.ok(out.includes('Kuloko Central'), 'card da vitrine presente');
+  assert.ok(out.includes('desfazer'), 'venda de hoje com botão desfazer');
+  assert.ok(out.includes('R$ 15,00') && out.includes('R$ 10,00'), 'receita e lucro formatados');
+  assert.ok(out.includes('25%'), 'régua comparativa visível');
+});
