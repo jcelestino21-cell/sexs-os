@@ -329,6 +329,7 @@ async function renderApp() {
     if (S.user.role === 'revendedora') return renderPortal();
     
     var tabs = [];
+    if (S.user.role === 'ceo') tabs.push({k:'central',l:'🛍️ Minha Vitrine'});
     if (can('resellers:read')) tabs.push({k:'resellers',l:'👥 Revendedoras'});
     if (S.user.director_key === 'mentor_analise') tabs.push({k:'mentor-portals',l:'🧾 Portais das Revendedoras'});
     if (S.user.role === 'ceo') tabs.push({k:'orders',l:'📋 Pedidos'});
@@ -339,7 +340,6 @@ async function renderApp() {
     if (S.user.role === 'ceo') tabs.push({k:'goals',l:'🎯 Metas'});
     if (can('stock:read')) tabs.push({k:'stock',l:'📦 Estoque'});
     
-    if (S.user.role === 'ceo') tabs.push({k:'central',l:'🛍️ Minha Vitrine'});
     if (S.user.role === 'ceo') tabs.push({k:'audit',l:'Auditoria'});
     if (S.user.role === 'ceo') tabs.push({k:'purchase',l:'🧠 Inteligência de Compra'});
     if (S.user.role === 'ceo') tabs.push({k:'coverage',l:'🗺️ Abrangência'});
