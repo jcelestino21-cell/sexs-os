@@ -92,3 +92,21 @@ test('slug aparece no payload público (a /bio usa para o card da lojinha)', () 
   const r = out.resellers.find((x) => x.id === id);
   assert.equal(r.slug, 'pollyana');
 });
+
+test('/loja/central — vitrine da CEO = estoque do depósito (fora dos kits), WhatsApp central', () => {
+  const y = reseller('Yasmin Central');
+  const naPrateleira = product('Blendy Central');
+  db.prepare("INSERT INTO stock_movements (product_id, type, quantity, balance_after, reason) VALUES (?, 'entrada', 2, 2, 'compra')").run(naPrateleira);
+  const soComMenina = product('Kuloko Só da Menina');
+  hand(y, soComMenina); // kit entregue com 1 un → depósito fica 0 e o item NÃO é da central
+  catalog.saveSettings({ contact_whatsapp: '(16) 98863-8987' });
+  const c = store.build(catalog.publicPayload(), 'central');
+  assert.ok(c, 'central existe');
+  assert.ok(c.products.some((p) => p.name === 'Blendy Central'), 'o que está no depósito aparece');
+  assert.ok(!c.products.some((p) => p.name === 'Kuloko Só da Menina'), 'o que está no kit de menina NÃO entra na vitrine da central');
+  assert.equal(c.reseller.whatsapp, '5516988638987', 'pedido da central cai no zap da CEO');
+  store.recordHit(db, { resellerId: 0, kind: 'view' });
+  const st = store.stats(db).find((x) => x.id === 0);
+  assert.equal(st.views14, 1, 'visita da central conta');
+  assert.equal(st.slug, 'central');
+});
