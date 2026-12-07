@@ -370,13 +370,16 @@ function publicPayload({ ignoreDisabled = false } = {}) {
 
   // Revendedoras ativas. As que têm produto pronto aparecem na vitrine de contatos; as
   // demais continuam elegíveis para receber encomenda.
-  const resellers = db.prepare(`
+  const resellerRows = db.prepare(`
     SELECT r.id, r.name, r.phone FROM resellers r
     WHERE r.status = 'ativa'
     ORDER BY r.name
-  `).all().map((r) => {
+  `).all();
+  // /loja/<slug> — o link da lojinha de cada uma (regra do login do portal; colisão ganha sufixo)
+  const storeSlugs = require('./storeLink').assignSlugs(resellerRows.slice().sort((a, b) => a.id - b.id));
+  const resellers = resellerRows.map((r) => {
     const count = items.filter((it) => it.holders.some((h) => h.kind === 'revendedora' && h.reseller_id === r.id)).length;
-    return { id: r.id, name: r.name, greeting: greetingName(r.name), whatsapp: normalizeWhatsapp(r.phone), products_available: count };
+    return { id: r.id, name: r.name, greeting: greetingName(r.name), whatsapp: normalizeWhatsapp(r.phone), products_available: count, slug: storeSlugs.get(r.id) || null };
   });
 
   return {

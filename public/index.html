@@ -1129,10 +1129,13 @@ async function renderResellers() {
   var v = $('#v-resellers'); if(!v) return;
   v.innerHTML = '<div class="panel"><div class="empty">Carregando...</div></div>';
   try {
-    var [data, kitsData] = await Promise.all([
+    var [data, kitsData, lojaData] = await Promise.all([
       api('/api/resellers'),
-      api('/api/kits')
+      api('/api/kits'),
+      api('/api/store/stats').catch(function(){ return { stats: [] }; })
     ]);
+    var lojaStats = {};
+    (lojaData.stats || []).forEach(function(x){ lojaStats[x.id] = x; });
     
     var resellers = data.resellers || [];
     var kits = kitsData.kits || [];
@@ -1191,7 +1194,11 @@ async function renderResellers() {
         var commission = r.commission_pct ? (r.commission_pct * 100).toFixed(0) + '%' : '25%';
         
         tableHtml += '<tr>' +
-          '<td><b>' + esc(r.name) + '</b></td>' +
+          '<td><b>' + esc(r.name) + '</b>' + (r.store_slug ? '<div style="margin-top:4px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:10.5px;color:var(--t3)">' +
+              '<span title="link da lojinha — a menina cola na bio do Instagram" style="background:var(--p2);border:1px solid var(--bds);border-radius:6px;padding:2px 7px;font-family:ui-monospace,monospace">/loja/' + esc(r.store_slug) + '</span>' +
+              '<button class="btn-sm" style="padding:1px 8px" onclick="copiarLoja(\'' + esc(r.store_slug) + '\')">copiar</button>' +
+              (lojaStats[r.id] && lojaStats[r.id].views14 ? '<span title="visitas nos últimos 14 dias · ' + lojaStats[r.id].pedidos14 + ' clique(s) de pedido">👁 ' + lojaStats[r.id].views14 + ' · 💬 ' + lojaStats[r.id].pedidos14 + '</span>' : '') +
+            '</div>' : '') + '</td>' +
           '<td>' + esc(r.phone || '—') + '</td>' +
           '<td>' + commission + '</td>' +
           '<td><span style="color:' + statusColor + '">' + statusIcon + ' ' + esc(r.status) + '</span></td>' +
@@ -1213,6 +1220,14 @@ async function renderResellers() {
   }
 }
 
+function copiarLoja(slug) {
+  var url = location.origin + '/loja/' + slug;
+  var ok = function(){ toast('Link da lojinha copiado! Cola na bio dela ✓','ok'); };
+  if (navigator.clipboard) { navigator.clipboard.writeText(url).then(ok, function(){ window.open(url,'_blank'); }); return; }
+  var ta = document.createElement('textarea'); ta.value = url; document.body.appendChild(ta); ta.select();
+  try { document.execCommand('copy'); ok(); } catch(e) { window.open(url,'_blank'); }
+  ta.remove();
+}
 async function createReseller() {
   var name = $('#newResName').value.trim();
   var phone = $('#newResPhone').value.trim();
@@ -3328,10 +3343,33 @@ function renderPortal() {
   var root = $('#app');
   root.innerHTML = '<div class="hdr"><div class="hdr-brand"><img src="/logo-sm.png" alt="SexS" class="hdr-logo" /><div><div class="hdr-title">Portal da Revendedora</div><div class="hdr-sub">Bem-vinda, '+esc(S.user.name)+'</div></div></div><button class="logout" onclick="logout()">sair</button></div>' +
     '<div class="tabs"><button class="tab active" onclick="switchPortalTab(\'kits\')">📦 Meus Kits</button><button class="tab" onclick="switchPortalTab(\'sales\')">📊 Minhas Vendas</button><button class="tab" onclick="switchPortalTab(\'catalog\')">🛍️ Catálogo</button><button class="tab" onclick="switchPortalTab(\'orders\')">📋 Pedidos</button><button class="tab" onclick="switchPortalTab(\'ranking\')">🏆 Ranking</button><button class="tab" onclick="switchPortalTab(\'tips\')">💡 Dicas</button></div>' +
-    '<div id="portal-acerto"></div>' +
+    '<div id="portal-acerto"></div><div id="portal-lojinha"></div>' +
     '<div id="portal-kits" class="view active"></div><div id="portal-sales" class="view"></div><div id="portal-catalog" class="view"></div><div id="portal-orders" class="view"></div><div id="portal-messages" class="view"></div><div id="portal-ranking" class="view"></div><div id="portal-tips" class="view"></div>';
   renderPortalKits();
   loadPortalAcerto();
+  loadPortalLojinha();
+}
+
+async function loadPortalLojinha() {
+  var el = document.getElementById('portal-lojinha'); if(!el) return;
+  try {
+    var d = await api('/api/portal/me', {token: S.token});
+    var r = d.reseller;
+    if (!r || !r.store_slug) { el.innerHTML = ''; return; }
+    var url = location.origin + '/loja/' + r.store_slug;
+    el.innerHTML = '<div class="panel" style="margin-bottom:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;border:1px dashed var(--ac,#FF2F9D)">' +
+      '<span style="font-size:20px">🛍️</span><div style="flex:1;min-width:210px"><b>Sua lojinha no Instagram</b>' +
+      '<div style="font-size:12px;color:var(--t2);font-family:ui-monospace,monospace;margin-top:2px">' + esc(url) + '</div>' +
+      '<div style="font-size:11px;color:var(--t3);margin-top:2px">cole na bio — a cliente vê o que você tem em mãos e o pedido chega no seu WhatsApp 💬</div></div>' +
+      '<div style="display:flex;gap:8px"><button class="btn-sm" onclick="window.open(\'' + esc(url) + '\',\'_blank\')">ver</button>' +
+      '<button class="btn-sm ok" onclick="copiarTexto(\'' + esc(url) + '\')">copiar link</button></div></div>';
+  } catch(e) {}
+}
+function copiarTexto(t) {
+  var ok = function(){ toast('copiado ✓','ok'); };
+  if (navigator.clipboard) { navigator.clipboard.writeText(t).then(ok, function(){}); return; }
+  var ta = document.createElement('textarea'); ta.value = t; document.body.appendChild(ta); ta.select();
+  try { document.execCommand('copy'); ok(); } catch(e){} ta.remove();
 }
 
 async function loadPortalAcerto() {

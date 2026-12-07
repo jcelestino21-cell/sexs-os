@@ -106,8 +106,11 @@ h1 em{font-style:italic;color:var(--rose)}
         var btn = r.whatsapp
           ? '<a class="wa" href="'+wa(r.whatsapp,'Oi '+(r.greeting||r.name)+'! Vi a '+brand+' no link da bio e quero ver os produtos. Pode me ajudar?')+'" data-click="revendedora:'+r.id+'">💬 WhatsApp</a>'
           : '<a class="wa off">em breve</a>';
+        var n2 = r.slug
+          ? '<a class="n2" href="/loja/'+encodeURIComponent(r.slug)+'" data-click="loja:'+r.id+'" style="color:#EFA9C8;text-decoration:none">🛍️ entrar na lojinha dela →</a>'
+          : '<span class="n2">atende pelo WhatsApp</span>';
         return '<div class="rev"><span class="av" style="background:hsl('+hue+' 62% 32%)">'+esc(ini)+'</span>'
-             + '<span class="nm"><span class="n1">'+esc(r.name)+'</span><span class="n2">atende pelo WhatsApp</span></span>'+btn+'</div>';
+             + '<span class="nm"><span class="n1">'+esc(r.name)+'</span>'+n2+'</span>'+btn+'</div>';
       }).join('');
       document.getElementById('revList').innerHTML = list;
     }

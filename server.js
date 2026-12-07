@@ -12,6 +12,7 @@ loadEnv();
 // FASE 10.5 — Backup automático: restaurar banco antes de qualquer coisa
 const backupService = require('./src/backupService');
 const pix = require('./src/pix');
+const storeLink = require('./src/storeLink');
 
 const db = require('./db');
 const Router = require('./src/router');
@@ -838,7 +839,10 @@ router.get('/api/pricing-rule', requireCapability('pricing:read', (req, res) => 
 
 // ---- Revendedoras ----
 router.get('/api/resellers', requireCapability('resellers:read', (req, res) => {
-  sendJson(res, 200, { resellers: resellerService.listResellers() });
+  const list = resellerService.listResellers();
+  // store_slug = o link da lojinha que a menina cola na bio (regra do primeiro nome)
+  const slugs = storeLink.assignSlugs(list.filter((r) => r.status === 'ativa').sort((a, b) => a.id - b.id));
+  sendJson(res, 200, { resellers: list.map((r) => ({ ...r, store_slug: slugs.get(r.id) || null })) });
 }));
 
 router.post('/api/resellers', requireCapability('resellers:write', async (req, res) => {
@@ -1224,7 +1228,12 @@ function requireReseller(handler) {
 
 router.get('/api/portal/me', requireReseller((req, res) => {
   const reseller = resellerService.getResellerByUserId(req.user.id);
-  sendJson(res, 200, { reseller });
+  let store_slug = null;
+  try {
+    const rows = db.prepare(`SELECT id, name FROM resellers WHERE status = 'ativa' ORDER BY id`).all();
+    store_slug = storeLink.assignSlugs(rows).get(reseller && reseller.id) || null;
+  } catch (e) {}
+  sendJson(res, 200, { reseller: reseller ? { ...reseller, store_slug } : null });
 }));
 
 router.get('/api/portal/kits', requireReseller((req, res) => {
@@ -2462,7 +2471,7 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
-  if (pathname.startsWith('/api/') || pathname === '/health' || pathname === '/healthz' || pathname === '/ready' || pathname === '/catalogo' || pathname === '/bio' || pathname === '/app') {
+  if (pathname.startsWith('/api/') || pathname === '/health' || pathname === '/healthz' || pathname === '/ready' || pathname === '/catalogo' || pathname === '/bio' || pathname === '/app' || pathname.startsWith('/loja/')) {
     let match = router.match(req.method, pathname);
 
     // FASE 10.5 — Fallback: se a rota só existe como POST mas chegou como GET
@@ -3643,6 +3652,68 @@ router.get('/bio', (req, res) => {
     res.end('Página indisponível no momento.');
   }
 });
+
+// 🛍️ Lojinha por revendedora — /loja/<primeiro-nome> (a menina cola na bio do Insta e a
+// cliente abre o catálogo já filtrado no que ELA tem em mãos; pedido cai no zap DELA).
+// O og: abaixo é o que aparece no preview quando o link é compartilhado.
+const lojaPageCache = { html: null, at: 0 };
+function lojaPage() {
+  const now = Date.now();
+  if (!lojaPageCache.html || now - lojaPageCache.at > 30000) {
+    lojaPageCache.html = require('fs').readFileSync(path.join(__dirname, 'public', 'loja.html'), 'utf8');
+    lojaPageCache.at = now;
+  }
+  return lojaPageCache.html;
+}
+
+router.get('/loja/:slug', (req, res, params) => {
+  const slug = String(params.slug || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 40);
+  let store = null;
+  try { store = storeLink.build(catalogService.publicPayload(), slug); } catch (e) { console.error('[loja]', e.message); }
+  const clean = (s) => String(s || '').replace(/[<>&"]/g, '');
+  const og = store
+    ? `<meta property="og:title" content="A lojinha da ${clean(store.reseller.greeting || store.reseller.name)} · ${clean(store.brand) || 'SexS'}">
+<meta property="og:description" content="${store.products.length} produto(s) pronta(s para entrega) · peça pelo WhatsApp com a ${clean(store.reseller.greeting || store.reseller.name)}">
+<meta property="og:image" content="/logo-og.png">`
+    : `<meta property="og:title" content="SexS · lojinha não encontrada">`;
+  let html;
+  try { html = lojaPage().replace('<!--OG-->', og).replace('__SLUG__', slug); } catch (e) {
+    res.writeHead(503, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('Lojinha indisponível no momento.');
+  }
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
+  res.end(html);
+});
+
+router.get('/api/public/store/:slug', (req, res, params) => {
+  const slug = String(params.slug || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 40);
+  let store = null;
+  try { store = storeLink.build(catalogService.publicPayload(), slug); } catch (e) { return sendJson(res, 500, { error: 'indisponível' }); }
+  if (!store) return sendJson(res, 404, { error: 'essa lojinha não existe (revendedora inativa ou nome errado)' });
+  sendJson(res, 200, store);
+});
+
+function lojaHitHandler(req, res, params) {
+  const slug = String(params.slug || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 40);
+  let store = null;
+  try { store = storeLink.build(catalogService.publicPayload(), slug); } catch (e) {}
+  if (!store) return sendJson(res, 404, { error: 'loja não encontrada' });
+  const done = async () => {
+    let b = {};
+    try { b = await readJsonBody(req); } catch (e) {}
+    const u = new URL(req.url, 'http://x');
+    const kind = ['view', 'pedido'].includes(String(b.kind || u.searchParams.get('kind'))) ? String(b.kind || u.searchParams.get('kind')) : 'view';
+    const pid = Number(b.product_id || u.searchParams.get('product_id')) || 0;
+    try { storeLink.recordHit(db, { resellerId: store.reseller.id, kind, productId: pid }); } catch (e) {}
+    sendJson(res, 200, { ok: true });
+  };
+  done();
+}
+router.get('/api/public/store/:slug/hit', lojaHitHandler);
+router.post('/api/public/store/:slug/hit', lojaHitHandler);
+
+router.get('/api/store/stats', requireAuth((req, res) => {
+  try { sendJson(res, 200, { stats: storeLink.stats(db) }); } catch (e) { sendJson(res, 400, { error: e.message }); }
+}, { roles: ['ceo'] }));
 
 router.post('/api/bio/click', async (req, res) => {
   try {

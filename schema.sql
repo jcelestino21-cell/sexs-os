@@ -514,3 +514,14 @@ CREATE TABLE IF NOT EXISTS reseller_goals (
 );
 
 CREATE INDEX IF NOT EXISTS idx_goals_reseller_month ON reseller_goals(reseller_id, month);
+
+-- 🛍️ lojinha por revendedora: contadores diários (view = abriu o link; pedido = apertou
+-- o botão do zap num produto). product_id 0 = sem produto (visita).
+CREATE TABLE IF NOT EXISTS store_hits (
+  day TEXT NOT NULL,
+  reseller_id INTEGER NOT NULL REFERENCES resellers(id),
+  kind TEXT NOT NULL DEFAULT 'view',
+  product_id INTEGER NOT NULL DEFAULT 0,
+  hits INTEGER NOT NULL DEFAULT 0,
+  UNIQUE (day, reseller_id, kind, product_id)
+);

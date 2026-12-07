@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!--OG-->
+<style>
+:root{--ink:#0C0F14;--card:#161A21;--line:#262C36;--rose:#FF2F9D;--rose2:#EFA9C8;--txt:#FFF;--t2:#A8A8AD;--wa:#25D366}
+*{box-sizing:border-box;margin:0}
+body{background:radial-gradient(120% 80% at 50% -10%,#2A0F1F 0%,var(--ink) 55%);color:var(--txt);font:15px/1.45 -apple-system,'Segoe UI',Roboto,sans-serif;min-height:100vh}
+.wrap{max-width:880px;margin:0 auto;padding:18px 16px 46px}
+.brand{text-align:center;padding:10px 0 2px}
+.brand img{width:150px;border-radius:18px}
+h1{font-size:23px;text-align:center;margin-top:8px;letter-spacing:.2px}
+h1 em{font-style:normal;color:var(--rose)}
+.sub{text-align:center;color:var(--t2);font-size:12.5px;margin-top:4px}
+.cta{display:flex;gap:10px;justify-content:center;margin:16px 0 6px;flex-wrap:wrap}
+a.btn,button.btn{display:inline-flex;align-items:center;gap:7px;border:0;border-radius:13px;padding:11px 17px;font-size:14.5px;font-weight:700;text-decoration:none;cursor:pointer}
+.wa{background:var(--wa);color:#06231A}
+.ghost{background:transparent;color:var(--rose2);border:1px solid var(--line)}
+.chips{display:flex;gap:7px;overflow-x:auto;padding:12px 2px;scrollbar-width:none}
+.chips::-webkit-scrollbar{display:none}
+.chip{flex:none;border:1px solid var(--line);background:var(--card);color:var(--t2);border-radius:999px;padding:6px 12px;font-size:12.5px;cursor:pointer}
+.chip.on{background:var(--rose);border-color:var(--rose);color:#fff}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(158px,1fr));gap:11px;margin-top:6px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:15px;overflow:hidden;display:flex;flex-direction:column}
+.card img.ph{width:100%;aspect-ratio:1/1;object-fit:cover;display:block;background:#0B0D11}
+.cens{width:100%;aspect-ratio:1/1;display:flex;flex-direction:column;gap:5px;align-items:center;justify-content:center;background:linear-gradient(145deg,#1B1327,#131319);color:var(--rose2);font-size:12px;text-align:center;padding:10px}
+.cens span{font-size:25px}
+.cbody{padding:9px 11px 11px;display:flex;flex-direction:column;gap:3px;flex:1}
+.cat{font-size:10px;letter-spacing:1.2px;text-transform:uppercase;color:var(--t2)}
+.nm{font-size:13.5px;font-weight:600;line-height:1.25}
+.de{font-size:11.5px;color:var(--t2);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.ped{margin-top:auto;background:rgba(37,211,102,.13);color:var(--wa);border:1px solid rgba(37,211,102,.35);border-radius:9px;padding:7px;font-size:12.5px;font-weight:700;text-align:center;text-decoration:none}
+.ped:active{transform:scale(.98)}
+.foot{margin-top:26px;padding-top:14px;border-top:1px solid var(--line);text-align:center;color:var(--t2);font-size:12.5px;display:flex;flex-direction:column;gap:8px}
+.foot a{color:var(--rose2);text-decoration:none;font-weight:600}
+.err{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:26px 18px;text-align:center;margin-top:20px}
+.err b{display:block;font-size:18px;margin-bottom:6px}
+.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:#1F2630;border:1px solid var(--line);color:var(--txt);padding:9px 16px;border-radius:11px;font-size:13px;opacity:0;transition:.2s;pointer-events:none}
+.toast.on{opacity:1}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="brand"><img src="/logo-bio.png" alt="SexS"></div>
+  <h1 id="h1">carregando…</h1>
+  <div class="sub" id="sub"></div>
+  <div class="cta" id="cta"></div>
+  <div class="chips" id="chips" hidden></div>
+  <div class="grid" id="grid"></div>
+  <div class="foot">
+    <a href="/catalogo">não achou o que queria? veja o catálogo completo →</a>
+    <div id="wmu"></div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+<script>
+var SLUG = '__SLUG__';
+function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function toast(m){var t=document.getElementById('toast');t.textContent=m;t.classList.add('on');setTimeout(function(){t.classList.remove('on')},1900)}
+function wa(num,msg){return 'https://wa.me/'+num+'?text='+encodeURIComponent(msg)}
+function hit(kind, pid){
+  try { fetch('/api/public/store/'+SLUG+'/hit?kind='+kind+(pid?('&product_id='+pid):''), {method:'GET', keepalive:true}).catch(function(){}); } catch(e){}
+}
+fetch('/api/public/store/'+SLUG).then(function(r){ return r.status===404 ? null : r.json(); }).then(function(d){
+  if (!d || !d.reseller) {
+    document.getElementById('h1').textContent = 'lojinha não encontrada';
+    document.getElementById('grid').innerHTML = '<div class="err" style="grid-column:1/-1"><b>Essa lojinha ainda não existe 🙂</b>As lojinhas são criadas automaticamente para as revendedoras ativas da SexS.<div style="margin-top:10px"><a class="btn ghost" href="/bio">ver as revendedoras</a></div></div>';
+    document.getElementById('sub').textContent='';
+    return;
+  }
+  var r = d.reseller;
+  document.title = 'A lojinha da ' + (r.greeting || r.name) + ' · ' + (d.brand || 'SexS');
+  document.getElementById('h1').innerHTML = 'A lojinha da <em>' + esc(r.greeting || r.name) + '</em>';
+  document.getElementById('sub').textContent = d.enabled === false
+    ? 'a vitrine está pausada — fale direto no WhatsApp dela'
+    : (d.products.length ? d.products.length + ' produto(s) pronta(s para entrega) · atualizado ' + new Date(d.generated_at).toLocaleDateString('pt-BR') : 'estoque em atualização');
+  var share = '<button class="btn ghost" onclick="compartilhar()">🔗 compartilhar</button>';
+  document.getElementById('cta').innerHTML = (r.whatsapp
+    ? '<a class="btn wa" onclick="hit(\'view_wa\')" href="' + wa(r.whatsapp, 'Oi ' + (r.greeting || r.name) + '! Vi sua lojinha no Instagram e quero pedir 💬') + '" target="_blank" rel="noopener">💬 WhatsApp da ' + esc(r.greeting || r.name) + '</a>'
+    : '<span class="btn ghost">sem WhatsApp cadastrado</span>') + share;
+  var wu = (d.contact && d.contact.work_with_us_message) || '';
+  if (wu) document.getElementById('wmu').innerHTML = esc(wu) + (d.contact.whatsapp ? ' <a href="' + wa(d.contact.whatsapp, 'Quero revender com a SexS!') + '" target="_blank" rel="noopener">chama no zap →</a>' : '');
+  if (!d.products.length) {
+    document.getElementById('grid').innerHTML = '<div class="err" style="grid-column:1/-1"><b>Estoque em preparação 🌱</b>Chama ela no WhatsApp — assim que os produtos chegam, a lojinha enche sozinha.</div>';
+    return;
+  }
+  var cats = ['Todas'].concat(d.categories || []);
+  var chips = document.getElementById('chips');
+  chips.hidden = cats.length < 2;
+  chips.innerHTML = cats.map(function(c,i){return '<button class="chip'+(i===0?' on':'')+'" data-c="'+esc(c)+'">'+esc(c)+'</button>'}).join('');
+  chips.addEventListener('click', function(e){
+    var b = e.target.closest('.chip'); if(!b) return;
+    chips.querySelectorAll('.chip').forEach(function(x){x.classList.remove('on')}); b.classList.add('on'); paint(b.dataset.c);
+  });
+  window.__P = d.products; window.__R = r;
+  paint('Todas');
+  function paint(cat){
+    document.getElementById('grid').innerHTML = (cat==='Todas' ? d.products : d.products.filter(function(p){return p.category===cat})).map(function(p){
+      var img = p.photo_url
+        ? '<img class="ph" loading="lazy" src="' + esc(p.photo_url) + '" alt="">'
+        : (p.censored ? '<div class="cens"><span>🌸</span>foto discreta —<br>peça no zap que ela mostra</div>' : '<div class="cens"><span>🛍️</span>foto em breve</div>');
+      var link = r.whatsapp ? wa(r.whatsapp, 'Oi ' + (r.greeting||r.name) + '! Quero pedir: ' + p.name + ' — vi na sua lojinha 🍑') : '#';
+      return '<div class="card">' + img + '<div class="cbody"><span class="cat">' + esc(p.category) + '</span><span class="nm">' + esc(p.name) + '</span>' +
+        (p.description ? '<span class="de">' + esc(p.description) + '</span>' : '') +
+        (r.whatsapp ? '<a class="ped" target="_blank" rel="noopener" href="' + esc(link) + '" onclick="hit(\'pedido\',' + p.id + ')">pedir no zap</a>' : '') +
+        '</div></div>';
+    }).join('');
+  }
+}).catch(function(){
+  document.getElementById('h1').textContent='ops!';
+  document.getElementById('grid').innerHTML='<div class="err" style="grid-column:1/-1"><b>Não foi possível carregar agora</b>Tente de novo em instantes.</div>';
+});
+function compartilhar(){
+  var data = { title: document.title, text: 'A lojinha da SexS com entrega pelas revendedoras 🌶️', url: location.href };
+  if (navigator.share) { navigator.share(data).catch(function(){}); return; }
+  if (navigator.clipboard) { navigator.clipboard.writeText(location.href).then(function(){ toast('link da lojinha copiado ✓') }); return; }
+  toast(location.href);
+}
+</script>
+</body>
+</html>
