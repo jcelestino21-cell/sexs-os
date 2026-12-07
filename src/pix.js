@@ -54,10 +54,12 @@ function buildCobranca(opts) {
   return p + '6304' + crc16(p);
 }
 
-/** Data para montar a cobrança a partir do banco: quem recebe, quanto, por quê. */
+/** Data para montar a cobrança a partir do banco: quem recebe, quanto, por quê.
+ * A chave Pix vem de company_settings.pix_key (chave declarada da conta); se não houver,
+ * cai no document_id da empresa — sempre como 14 dígitos de CNPJ, formato do Bacen. */
 function cobrancaAcerto(db, { resellerName, amountCents, txid }) {
-  const co = db.prepare('SELECT legal_name, document_id, address_city FROM company_settings WHERE id = 1').get() || {};
-  const digits = String(co.document_id || '').replace(/\D/g, '');
+  const co = db.prepare('SELECT legal_name, document_id, address_city, pix_key FROM company_settings WHERE id = 1').get() || {};
+  const digits = String(co.pix_key || co.document_id || '').replace(/\D/g, '');
   if (digits.length !== 14) return null; // CNPJ não cadastrado — chamador mostra só o valor
   return {
     key_display: digits.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5'),

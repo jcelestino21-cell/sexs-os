@@ -2057,7 +2057,7 @@ router.post('/api/financial/acerto-cobranca', requireCapability('financial:write
     if (!(total > 0)) return sendJson(res, 400, { error: 'não há valor em aberto para essa cobrança' });
     const who = db.prepare('SELECT name FROM resellers WHERE id = ?').get(rid);
     const pixData = pix.cobrancaAcerto(db, { resellerName: who && who.name, amountCents: total, txid: b.kit_id ? ('KIT' + Number(b.kit_id)) : ('ACERTO' + rid) });
-    if (!pixData) return sendJson(res, 400, { error: 'cadastre o CNPJ da empresa (52.841.367/0001-29) em Configurações → Empresa para gerar o Pix' });
+    if (!pixData) return sendJson(res, 400, { error: 'defina a chave Pix (CNPJ da conta) no chip ⚙ Pix lá embaixo do caderno para gerar o código' });
     sendJson(res, 200, { amount_cents: total, ...pixData });
   } catch (e) { sendJson(res, 400, { error: e.message }); }
 }));

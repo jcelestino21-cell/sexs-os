@@ -1290,6 +1290,17 @@ async function deleteLedger(id) {
   try { await api('/api/financial/cash-ledger/' + id + '/delete', { method: 'POST', body: '{}' }); renderFinancial(); }
   catch(e) { toast('Erro: ' + e.message); }
 }
+async function setPixKey() {
+  var cur = (window.__finCompany && window.__finCompany.company) || {};
+  var ans = prompt('Chave Pix que recebe o acerto (o CNPJ da conta no banco):', cur.pix_key || cur.document_id || '');
+  if (ans === null) return;
+  var digits = String(ans).replace(/\D/g, '');
+  if (digits.length !== 14) return toast('Precisa ser um CNPJ de 14 dígitos (pode colar com pontuação)', 'warn');
+  try {
+    await api('/api/company', { method: 'POST', body: JSON.stringify(Object.assign({}, cur, { pix_key: digits })) });
+    toast('Chave Pix atualizada ✓', 'ok'); renderFinancial();
+  } catch(e) { toast('Erro: ' + e.message); }
+}
 async function gerarPixCobranca(kitId, resellerId, resellerName) {
   try {
     var d = await api('/api/financial/acerto-cobranca', { method: 'POST', body: JSON.stringify({ reseller_id: resellerId, kit_id: kitId }) });
@@ -2277,6 +2288,17 @@ async function renderFinancial() {
       (window.__finIgnoredOn ? '<div style="margin-top:6px">' + ign.map(function(r){
         return '<div style="display:flex;gap:8px;align-items:center;padding:3px 0;border-bottom:1px solid var(--bd)"><span style="flex:1">' + esc(r.reseller) + ' · kit #' + r.kit_id + ' <span style="font-size:9.5px">(' + esc(r.reason || 'sem motivo') + ')</span></span><span style="color:var(--t3)">' + f(Math.max(0, r.due_cents - r.paid_cents)) + '</span><button class="btn-sm" style="padding:1px 8px" onclick="undismissSettlement(' + r.kit_id + ')">↺ reativar</button></div>';
       }).join('') + '</div>' : '') + '</div>' : '';
+    var pixChipHtml = '';
+    try {
+      var cmpy = (window.__finCompany = await api('/api/company').catch(function(){ return null; }));
+      if (cmpy && cmpy.company) {
+        var dk = String(cmpy.company.pix_key || cmpy.company.document_id || '').replace(/\D/g, '');
+        var kfmt = dk.length === 14 ? dk.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5') : dk;
+        pixChipHtml = '<div style="margin-top:10px;font-size:11.5px;color:var(--t3);display:flex;gap:8px;align-items:center;flex-wrap:wrap">' +
+          '<span>⚙ Pix do recebimento: <b style="color:var(--t2)">' + esc(kfmt) + '</b>' + (cmpy.company.pix_key ? '' : ' <span style="color:#c9a227">(usando o CNPJ da empresa — toque se a chave do banco for outra)</span>') + '</span>' +
+          '<button class="btn-sm" style="padding:1px 8px" onclick="setPixKey()">alterar</button></div>';
+      }
+    } catch(e) {}
     var ledgerHtml = '<div class="panel" style="margin-bottom:16px">' +
       '<div class="st" style="margin-top:0">📒 Caderno do ' + monthCur.split('-').reverse().join('/') + '<span style="font-weight:400;font-size:11px;color:var(--t3)"> · o que ficou de meses anteriores continua aqui até você dar baixa</span></div>' +
       '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px;align-items:center">' +
@@ -2289,7 +2311,7 @@ async function renderFinancial() {
       '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px">' +
         '<div><div style="font-size:10px;text-transform:uppercase;letter-spacing:1px;color:#f87171;margin-bottom:4px">📤 A pagar · ' + f(ledOpenPagar) + '</div>' + ledPagarHtml + '</div>' +
         '<div><div style="font-size:10px;text-transform:uppercase;letter-spacing:1px;color:#4ade80;margin-bottom:4px">📥 A receber · ' + f(ledOpenReceber + settOpen) + '</div>' + ledReceberHtml + '</div>' +
-      '</div>' + ledIgnoredHtml + '</div>';
+      '</div>' + ledIgnoredHtml + (pixChipHtml || '') + '</div>';
 
     // 🧮 A leitura da CEO — "no acerto, o que é giro e o que é lucro?"
     // Giro = custo das mercadorias que venderam: esse dinheiro TEM que virar produto de novo.

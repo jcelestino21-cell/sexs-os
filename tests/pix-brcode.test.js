@@ -77,4 +77,9 @@ test('cobrancaAcerto lê a empresa do banco e devolve null sem CNPJ', () => {
   assert.equal(parseTlv(out.code)['54'], '18.56');
   const dbVazio = { prepare: () => ({ get: () => null }) };
   assert.equal(cobrancaAcerto(dbVazio, { amountCents: 100 }), null);
+  // chave Pix própria manda, mesmo com outro CNPJ jurídico cadastrado (caso da CEO: MEI ≠ conta)
+  const dbDois = { prepare: () => ({ get: () => ({ legal_name: 'SexS LTDA', document_id: '52.841.367/0001-29', address_city: 'Barretos', pix_key: '68253745000104' }) }) };
+  const out2 = cobrancaAcerto(dbDois, { amountCents: 500 });
+  assert.equal(out2.key_display, '68.253.745/0001-04');
+  assert.ok(out2.code.includes('011468253745000104'), 'chave do merchant = pix_key, não o CNPJ social');
 });
