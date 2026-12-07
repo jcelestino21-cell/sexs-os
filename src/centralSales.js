@@ -49,15 +49,20 @@ function sell(db, { productId, quantity, unitPriceCents, actor }) {
   if (qty > bal) throw new Error(`só há ${bal} un em mãos na central — o resto está com as revendedoras ou em falta`);
   let price = unitPriceCents == null ? defaultPrice(p) : Math.round(Number(unitPriceCents));
   if (!Number.isFinite(price) || price <= 0) throw new Error('preço inválido');
-  const sale = db.transaction(() => {
+  // transação manual (BEGIN/COMMIT): o Render roda node:sqlite, que não tem o helper
+  // .transaction() do better-sqlite3 — mesmo padrão usado no resto inteiro do sistema.
+  let sale;
+  db.exec('BEGIN');
+  try {
     const info = db.prepare(`INSERT INTO direct_sales (day, product_id, product_name, quantity, unit_sale_price_cents, unit_cost_cents, commission_ref_pct, created_by)
                              VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(storeLink.todayBr(), productId, p.name, qty, price, p.last_purchase_cost_cents, COMISSAO_REF, actor ? actor.id : null);
     db.prepare(`INSERT INTO stock_movements (product_id, type, quantity, balance_after, reason, created_by)
                 VALUES (?, 'saida_venda_central', ?, ?, 'Venda direta da central', ?)`)
       .run(productId, -qty, bal - qty, actor ? actor.id : null);
-    return db.prepare('SELECT * FROM direct_sales WHERE id = ?').get(info.lastInsertRowid);
-  })();
+    sale = db.prepare('SELECT * FROM direct_sales WHERE id = ?').get(Number(info.lastInsertRowid));
+    db.exec('COMMIT');
+  } catch (e) { try { db.exec('ROLLBACK'); } catch (_) {} throw e; }
   return { sale, balance_after: bal - qty, below_min: price < (Number(p.min_price_cents) || 0) };
 }
 
@@ -84,13 +89,15 @@ function voidSale(db, saleId, actor) {
   const sale = db.prepare('SELECT * FROM direct_sales WHERE id = ?').get(saleId);
   if (!sale) throw new Error('venda não encontrada');
   if (sale.day !== storeLink.todayBr()) throw new Error('só dá pra desfazer venda de hoje — pras outras, use Ajuste no Estoque');
-  db.transaction(() => {
+  db.exec('BEGIN');
+  try {
     db.prepare('DELETE FROM direct_sales WHERE id = ?').run(saleId);
     const bal = depotBalance(db, sale.product_id);
     db.prepare(`INSERT INTO stock_movements (product_id, type, quantity, balance_after, reason, created_by)
                 VALUES (?, 'ajuste', ?, ?, 'Estorno de venda direta da central #' || ?, ?)`)
       .run(sale.product_id, sale.quantity, bal + sale.quantity, saleId, actor ? actor.id : null);
-  })();
+    db.exec('COMMIT');
+  } catch (e) { try { db.exec('ROLLBACK'); } catch (_) {} throw e; }
   return { ok: true, restored: sale.quantity, product_id: sale.product_id };
 }
 
