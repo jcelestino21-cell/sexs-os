@@ -1182,8 +1182,10 @@ async function renderResellers() {
     
     // Tabela de revendedoras
     var tableHtml = '<div class="panel">' +
-      '<div class="st" style="margin-top:0">📋 Lista de Revendedoras</div>';
+      '<div class="st" style="margin-top:0">📋 Lista de Revendedoras<span style="font-weight:400;font-size:11px;color:var(--t3)"> · 🛍️ lojinhas nos últimos 14 dias: ' + lojaTot.v + ' visita(s) · ' + lojaTot.p + ' clique(s) de pedido</span></div>';
     
+    var lojaTot = { v: 0, p: 0 };
+    Object.keys(lojaStats).forEach(function(k){ lojaTot.v += lojaStats[k].views14 || 0; lojaTot.p += lojaStats[k].pedidos14 || 0; });
     if (resellers.length === 0) {
       tableHtml += '<div class="empty">Nenhuma revendedora cadastrada ainda.</div>';
     } else {
@@ -1197,7 +1199,7 @@ async function renderResellers() {
           '<td><b>' + esc(r.name) + '</b>' + (r.store_slug ? '<div style="margin-top:4px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:10.5px;color:var(--t3)">' +
               '<span title="link da lojinha — a menina cola na bio do Instagram" style="background:var(--p2);border:1px solid var(--bds);border-radius:6px;padding:2px 7px;font-family:ui-monospace,monospace">/loja/' + esc(r.store_slug) + '</span>' +
               '<button class="btn-sm" style="padding:1px 8px" onclick="copiarLoja(\'' + esc(r.store_slug) + '\')">copiar</button>' +
-              (lojaStats[r.id] && lojaStats[r.id].views14 ? '<span title="visitas nos últimos 14 dias · ' + lojaStats[r.id].pedidos14 + ' clique(s) de pedido">👁 ' + lojaStats[r.id].views14 + ' · 💬 ' + lojaStats[r.id].pedidos14 + '</span>' : '') +
+              '<span title="visitas e cliques de pedido nos últimos 14 dias" style="white-space:nowrap">👁 ' + ((lojaStats[r.id]||{}).views14||0) + ' · 💬 ' + ((lojaStats[r.id]||{}).pedidos14||0) + '</span>' +
             '</div>' : '') + '</td>' +
           '<td>' + esc(r.phone || '—') + '</td>' +
           '<td>' + commission + '</td>' +

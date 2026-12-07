@@ -81,6 +81,9 @@ test('contador: view e pedido somam por dia/menina/produto; stats trazem os núm
   assert.equal(s.pedidos14, 1);
   assert.equal(s.hits_all, 3);
   assert.equal(s.slug, 'flaviola', 'stats devolvem o link pra CEO copiar');
+  const row = db.prepare('SELECT day FROM store_hits LIMIT 1').get();
+  assert.match(row.day, /^\d{4}-\d{2}-\d{2}$/, 'dia gravado');
+  assert.equal(row.day, store.todayBr(), 'dia é o civil de São Paulo, não o UTC (21h-23h59 contaria ontem)');
 });
 
 test('slug aparece no payload público (a /bio usa para o card da lojinha)', () => {

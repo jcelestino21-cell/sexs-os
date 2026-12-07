@@ -55,9 +55,15 @@ function build(payload, slug) {
   };
 }
 
+/** Data civil de São Paulo ('YYYY-MM-DD'). toISOString() corta em UTC: visita das 20h30
+ * entraria como "ontem" e a janela de 14 dias empurraria contagem de noite pra trás. */
+function todayBr(d = new Date()) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+}
+
 /** Contador por dia (store_hits): view = abriu a lojinha; pedido = apertou "Pedir no zap". */
 function recordHit(db, { resellerId, kind, productId = 0 }) {
-  const day = new Date().toISOString().slice(0, 10);
+  const day = todayBr();
   db.prepare(`INSERT INTO store_hits (day, reseller_id, kind, product_id, hits) VALUES (?, ?, ?, ?, 1)
               ON CONFLICT(day, reseller_id, kind, product_id) DO UPDATE SET hits = hits + 1`)
     .run(day, resellerId, kind, Number(productId) || 0);
@@ -78,4 +84,4 @@ function stats(db) {
   return per.map((p) => ({ ...p, slug: slugs.get(p.id) }));
 }
 
-module.exports = { slugifyName, assignSlugs, build, recordHit, stats };
+module.exports = { slugifyName, assignSlugs, build, recordHit, stats, todayBr };

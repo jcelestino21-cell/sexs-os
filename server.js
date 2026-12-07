@@ -3720,7 +3720,7 @@ router.post('/api/bio/click', async (req, res) => {
     const b = await readJsonBody(req);
     const link = String(b.link || '').slice(0, 40);
     if (!/^(catalogo|ceo|revender|revendedora:[0-9]{1,9})$/.test(link)) return sendJson(res, 400, { error: 'link inválido' });
-    const day = new Date().toISOString().slice(0, 10);
+    const day = storeLink.todayBr(); // dia civil de Brasília (UTC empurrava clique noturno p/ 'ontem')
     db.prepare(`INSERT INTO bio_clicks (day, link, clicks) VALUES (?, ?, 1)
                 ON CONFLICT(day, link) DO UPDATE SET clicks = clicks + 1`).run(day, link);
     sendJson(res, 200, { ok: true });
