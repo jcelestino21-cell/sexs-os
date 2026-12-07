@@ -2041,8 +2041,14 @@ router.get('/api/portal/acerto', requireReseller((req, res) => {
     const items = openSettlementsFor(db, req.user.reseller_id);
     const total = items.reduce((a, r) => a + r.open_cents, 0);
     const who = db.prepare('SELECT name FROM resellers WHERE id = ?').get(req.user.reseller_id);
+    // Um código por kit (a CEO pediu o botão "na frente" de cada valor) + o total.
+    // txid KIT<id> identifica a cobrança na conferência do banco.
+    const withPix = items.map(r => ({
+      ...r,
+      pix: r.open_cents > 0 ? pix.cobrancaAcerto(db, { resellerName: who && who.name, amountCents: r.open_cents, txid: 'KIT' + r.kit_id }) : null,
+    }));
     const pixData = total > 0 ? pix.cobrancaAcerto(db, { resellerName: who && who.name, amountCents: total, txid: 'ACERTO' + req.user.reseller_id }) : null;
-    sendJson(res, 200, { open_cents: total, items, pix: pixData });
+    sendJson(res, 200, { open_cents: total, items: withPix, pix: pixData });
   } catch (e) { sendJson(res, 400, { error: e.message }); }
 }));
 
