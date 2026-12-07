@@ -310,7 +310,7 @@ test('catálogo desligado: a cliente vê o aviso e a assinatura não expõe nada
   assert.notEqual((await getCatalog(off.headers.etag)).status, 304, 'religar tem que chegar na hora');
 });
 
-test('censura da vitrine: foto de prótese/plug não sai do servidor; consumível da mesma categoria fica', () => {
+test('censura da vitrine: foto de prótese não sai do servidor; plug liberado pela CEO; consumível da mesma categoria fica', () => {
   const ceo = makeCeo();
   const protese = product('Prótese Realista 15cm', { category: 'Próteses', photo: 'https://fornecedores.com/protese.jpg' });
   const cone = product('Cone fino 57g', { category: 'Próteses', photo: 'https://fornecedores.com/cone.jpg' });
@@ -324,22 +324,23 @@ test('censura da vitrine: foto de prótese/plug não sai do servidor; consumíve
   assert.equal(productById(out, protese.id).censored, true, 'prótese é censurada');
   assert.equal(productById(out, protese.id).photo_url, '', 'e o endereço da foto nem vai para o navegador');
   assert.equal(productById(out, cone.id).censored, true, 'categoria censurada vale mesmo com nome neutro');
-  assert.equal(productById(out, plug.id).censored, true, 'plug solto na categoria Anal é pego pelo nome');
+  assert.equal(productById(out, plug.id).censored, false, 'plug saiu da censura por nome (decisão CEO 26/11) — foto vai para a vitrine');
+  assert.equal(productById(out, plug.id).photo_url, 'https://fornecedores.com/plug.jpg');
   assert.equal(productById(out, gel.id).censored, false, 'gel excitante cadastrado em Anal não é objeto: foto fica');
   assert.equal(productById(out, gel.id).photo_url, 'https://fornecedores.com/gel.jpg');
   assert.equal(productById(out, anel.id).censored, false, 'anel não entra na censura por padrão');
   assert.equal(productById(out, arom.id).censored, true, 'sabor no nome não livra o objeto da categoria censurada');
   // o card censurado continua inteiro: nome, categoria, descrição e contato seguem na resposta
-  const card = productById(out, plug.id);
-  assert.equal(card.name, 'Plug Anal P - Azul');
-  assert.equal(card.category, 'Anal');
+  const card = productById(out, protese.id);
+  assert.equal(card.name, 'Prótese Realista 15cm');
+  assert.equal(card.category, 'Próteses');
   assert.ok(Array.isArray(card.holders), 'e o contato continua disponível para a cliente');
 
   // mexer na lista muda a vitrine e a assinatura (senão o ETag deixaria a cliente na versão antiga)
   const antes = catalog.catalogVersion();
   catalog.saveSettings({ censored_categories: 'Próteses, Anal' }, ceo);
   assert.notEqual(catalog.catalogVersion(), antes, 'mudar a censura invalida o cache da vitrine');
-  assert.equal(productById(catalog.publicPayload(), plug.id).photo_url, '', 'plug continua censurado');
+  assert.equal(productById(catalog.publicPayload(), plug.id).photo_url, '', 'plug volta a ser censurado se a categoria Anal entrar na lista');
   assert.equal(productById(catalog.publicPayload(), gel.id).censored, false, 'e o gel continua isento pela regra do nome');
 
   catalog.saveSettings({ censored_categories: 'Próteses' }, ceo);

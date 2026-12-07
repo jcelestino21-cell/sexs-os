@@ -29,13 +29,16 @@ const SETTINGS_SQL = `CREATE TABLE IF NOT EXISTS catalog_settings (
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 )`;
 
-/* Censura da vitrine: foto de objeto sexual explícito (prótese, plug, consolador) não
+/* Censura da vitrine: foto de objeto sexual explícito (prótese, consolador, dildo) não
  * aparece para a cliente — no lugar entra o símbolo de censura. O card continua lá, com
  * nome e descrição, e a foto fica fora do payload (não é só escondida no CSS).
  * A lista de categorias é configurável; o resto da regra vem do nome do produto, para
- * pegar plug vendido em categoria genérica e, ao contrário, NÃO pegar consumível
- * (gel, creme, lubrificante, perfume) cadastrado na categoria 'Anal'. */
-const OBJETO_RX = /pr[óo]tese|consolador|\bdildo\b|\bplug\b|p[êe]nis de borracha|dilata[çc]ao|an[áa]l expand/i;
+ * pegar objetos vendidos em categoria genérica e, ao contrário, NÃO pegar consumível
+ * (gel, creme, lubrificante, perfume) cadastrado na categoria 'Anal'.
+ * 26/11 — a CEO decidiu liberar foto de PLUG na vitrine (o plug 'P' ganhou foto própria e
+ * a censura por nome pegava os três); plugs voltam a ser censurados se ela incluir 'Anal'
+ * em censored_categories na configuração da vitrine. */
+const OBJETO_RX = /pr[óo]tese|consolador|\bdildo\b|p[êe]nis de borracha|dilata[çc]ao|an[áa]l expand/i;
 /* Consomível = não é objeto, mesmo cadastrado numa categoria censurada. Só valem as
  * palavras do produto em si (gel, creme, lubrificante, perfume…): sabor no nome
  * ("Pênis Aromático - Menta") não livra ninguém da censura. */
