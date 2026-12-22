@@ -17,7 +17,7 @@ const vm = require('node:vm');
 
 const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
 function extract(name) {
-  const m = html.match(new RegExp(`async function ${name}\\(\\) \\{[\\s\\S]*?\\n\\}`));
+  const m = html.match(new RegExp(`async function ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}`));
   assert.ok(m, `função ${name} sumiu do index.html (renomeada? moveram pra outro arquivo?)`);
   return m[0];
 }
@@ -36,7 +36,8 @@ function sandbox(extra) {
     S: { token: 'stub', user: { name: 'Teste' } }, // sessão global do SPA (login existe na página de verdade)
     esc: (s) => String(s == null ? '' : s),
     toast: () => {},
-    document: { getElementById: $, createElement: () => ({ style: {}, select(){}, remove(){}, value: '' }), body: { appendChild(){}, removeChild(){} } },
+    document: { getElementById: $, addEventListener(){}, removeEventListener(){}, createElement: () => ({ style: {}, select(){}, remove(){}, value: '' }),
+      body: { appendChilded: [], appendChild(c) { (this.appendChilded = this.appendChilded || []).push(c); }, removeChild(){} } },
     navigator: {}, location: { origin: 'https://x.test' },
     els,
   };
@@ -172,4 +173,68 @@ test('photoState do /catalogo: os três estados com as frases irmãs das lojinha
   assert.match(vazio.html, /foto(?:<br \/\>)?em breve/, 'sem foto = em breve');
   const real = sb.photoState({ censored: false, photo_url: '/api/product-image/9', name: 'Z' });
   assert.ok(real.html.includes('<img') && real.cls === '', 'com foto = img normal');
+});
+
+test('modal "Registrar compra": produto novo aparece na hora e o botão ➕ dispara o cadastro', async () => {
+  // DOM de mentira minimalista: o modal só usa createElement/innerHTML/querySelector(id)/events.
+  function fakeEl(id) {
+    const listeners = {};
+    return {
+      id, innerHTML: '', value: '', checked: true, disabled: false, textContent: '',
+      style: { cssText: '' }, dataset: {}, children: [], hidden: false,
+      appendChild(c) { this.children.push(c); return c; }, remove() {}, focus() {}, select() {},
+      addEventListener(ev, fn) { (listeners[ev] = listeners[ev] || []).push(fn); },
+      dispatchEvent(ev) { (listeners[ev.type] || []).forEach((fn) => fn(ev)); return true; },
+      querySelector(sel) { return this._kids[sel] = this._kids[sel] || fakeEl(sel); },
+      _kids: {},
+      onclick: null,
+    };
+  }
+  const sb = sandbox({ apiMap: { '/api/products': { products: [
+    { id: 1, name: 'Kuloko Gel', category: 'Géis', last_purchase_cost_cents: 500, available_balance: 4, reserved: 0, active: 1 },
+  ] } } });
+  sb.Event = function (type) { this.type = type; };
+  sb.SI_IN = null; // global do SPA (modal aberto); sem o stub o `if (SI_IN)` da função nasceria ReferenceError
+  sb.siNorm = (x) => String(x).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
+  sb.document.createElement = (t) => fakeEl(t);
+  let toasts = [];
+  sb.toast = (m) => toasts.push(String(m));
+  const posted = [];
+  sb.api = (url, opt) => {
+    if (url === '/api/admin/stock-in') posted.push(JSON.parse(opt.body));
+    const p = Promise.resolve({ products: sb.__prods }); p.catch = () => p; return p;
+  };
+  sb.__prods = [{ id: 1, name: 'Kuloko Gel', category: 'Géis', last_purchase_cost_cents: 500, available_balance: 4, reserved: 0, active: 1 }];
+  vm.runInContext(extract('openStockInModal') + '\nopenStockInModal();', sb);
+  await new Promise((r) => setTimeout(r, 60));
+  // document.body recebeu o overlay (véu); o conteúdo é o FILHO dele, o modal de verdade
+  const added = sb.document.body.appendChilded;
+  const overlayEl = (added || []).slice(-1)[0];
+  assert.ok(overlayEl, 'overlay montado');
+  const modal = overlayEl.children[0];
+  assert.ok(modal, 'modal montado sem exceção');
+  assert.ok(modal.innerHTML.includes('➕ produto novo'), 'botão de produto novo visível');
+  assert.ok(modal.innerHTML.includes('cadastro na hora') || modal.innerHTML.includes('cadastro na hora'), 'subtítulo explica o fluxo');
+  const elProd = modal.querySelector('#si-prod');
+  elProd.value = 'Blendy Novíssimo Uva';
+  elProd.dispatchEvent({ type: 'input' });
+  const elNew = modal.querySelector('#si-new');
+  assert.equal(elNew.style.display, 'block', 'bloco de cadastro novo abriu com nome desconhecido');
+  // lançar: 1º clique = pedir confirmação, 2º = POST com create_if_missing
+  const ok = modal.querySelector('#si-ok');
+  ok.dataset = {};
+  elProd.value = 'Blendy Novíssimo Uva';
+  modal.querySelector('#si-qty').value = '3';
+  modal.querySelector('#si-cost').value = '10,00';
+  modal.querySelector('#si-cat').value = 'Géis';
+  modal.querySelector('#si-code').value = 'NX-1';
+  await ok.onclick();
+  assert.equal(posted.length, 0, 'sem confirmar nada é enviado');
+  assert.ok(ok.textContent.includes('Cadastrar'), 'botão mudou pedindo confirmação');
+  await ok.onclick();
+  assert.equal(posted.length, 1, 'segundo clique lançou');
+  const item = posted[0].items[0];
+  assert.equal(item.create_if_missing, true);
+  assert.equal(item.unit_cost_cents, 1000);
+  assert.equal(item.category, 'Géis');
 });
