@@ -1913,7 +1913,7 @@ router.get('/api/financial/cash-ledger', requireCapability('financial:read', (re
     try { cs = db.prepare('SELECT giro_opening_cents AS g, giro_anchor_at AS a FROM company_settings WHERE id = 1').get() || {}; }
     catch (e) { try { cs = db.prepare('SELECT giro_opening_cents AS g FROM company_settings WHERE id = 1').get() || {}; } catch (e2) {} }
     const opening = cs.g || 0;
-    const anch = cs.a || process.env.SEXSOS_GIRO_ANCHOR || '2026-12-24 00:00:00';
+    const anch = cs.a || process.env.SEXSOS_GIRO_ANCHOR || '2026-12-23 00:00:00';
     const inLedger = db.prepare("SELECT COALESCE(SUM(amount_cents),0) t FROM cash_ledger WHERE direction = 'receber' AND status = 'pago' AND COALESCE(paid_at, created_at) >= ?").get(anch).t;
     const received = db.prepare('SELECT COALESCE(SUM(amount_cents),0) t FROM receivable_payments WHERE created_at >= ?').get(anch).t;
     const outLedger = db.prepare("SELECT COALESCE(SUM(amount_cents),0) t FROM cash_ledger WHERE direction = 'pagar' AND status = 'pago' AND description NOT LIKE '💸%' AND source_pool = 'giro' AND COALESCE(paid_at, created_at) >= ?").get(anch).t;
