@@ -65,14 +65,20 @@ test('abertura do cofre vale como dinheiro guardado', async () => {
   assert.equal(g.saldo_cents, B.saldo_cents + 50000, 'abrir o cofre soma no saldo');
 });
 
-test('compra de mercadoria sai do giro automaticamente (sem lançar em lugar nenhum)', async () => {
+// CEO 08/01: "esses R$657,09 não precisa calcular, porque eles são PRODUTO, é estoque —
+// não tem nada a ver com acerto de revendedora, com o giro, com o lucro, com despesa".
+// Antes a compra de mercadoria abatia o bolso e a tela mostrava giro negativo num mês em
+// que tinha dinheiro entrando de verdade. Agora o valor vira 🧊 estoque, não saída.
+test('compra de mercadoria vira estoque e NÃO abate os bolsos', async () => {
   const r = await request('POST', '/api/admin/stock-in', { token: TOKEN, body: {
     items: [{ name: 'Bolsinha sortida', qty: 2, unit_cost_cents: 1500, create_if_missing: true }], reason: 'compra atacadão',
   } });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   const g = await giro();
-  assert.equal(g.compras_meradoria_cents - B.compras_meradoria_cents, 3000, '2 × R$15 saíram do caixa sozinhas');
-  assert.equal(g.saldo_cents, B.saldo_cents + 50000 - 3000);
+  assert.equal(g.compras_meradoria_cents - B.compras_meradoria_cents, 3000, '2 × R$15 viraram produto');
+  assert.equal(g.virou_produto_cents - B.virou_produto_cents, 3000, 'aparece como produto, não como despesa');
+  assert.equal(g.saldo_cents, B.saldo_cents + 50000, 'estoque não mexe no bolso do dinheiro');
+  assert.equal(g.bolso_giro_cents, B.bolso_giro_cents + 50000, 'giro intacto: o caixa só virou 🧊 produto');
   assert.ok(g.parado_total_cents >= 3000, 'as 2 bolsinhas aparecem como giro parado');
   assert.ok(g.em_deposito_cents - B.em_deposito_cents === 3000 || g.em_bolsas_cents > 0, 'custo médio (R$15/un) atribuído a bolsa ou depósito');
 });
@@ -82,23 +88,24 @@ test('conta do caderno só sai do caixa quando eu clico em "paguei"', async () =
   assert.equal(c.status, 200);
   let g = await giro();
   assert.equal(g.contas_pagas_cents, B.contas_pagas_cents, 'aberto não mexe no caixa');
-  assert.equal(g.saldo_cents, B.saldo_cents + 47000);
+  assert.equal(g.saldo_cents, B.saldo_cents + 50000, 'aberto ainda não saiu do bolso');
   const s = await request('POST', `/api/financial/cash-ledger/${c.body.id}/settle`, { token: TOKEN, body: {} });
   assert.equal(s.body.status, 'pago');
   g = await giro();
   assert.equal(g.contas_pagas_cents - B.contas_pagas_cents, 14500);
-  assert.equal(g.saldo_cents, B.saldo_cents + 47000 - 14500, '470 − 145 = 325');
+  assert.equal(g.saldo_cents, B.saldo_cents + 50000 - 14500, '500 − 145 = 355 (estoque não abateu)');
   // toggle: desfazer devolve
   await request('POST', `/api/financial/cash-ledger/${c.body.id}/settle`, { token: TOKEN, body: {} });
   g = await giro();
-  assert.equal(g.saldo_cents, B.saldo_cents + 47000, 'reativar devolve o dinheiro ao giro');
+  assert.equal(g.saldo_cents, B.saldo_cents + 50000, 'reativar devolve o dinheiro ao giro');
   await request('POST', `/api/financial/cash-ledger/${c.body.id}/settle`, { token: TOKEN, body: {} });
 });
 
 test('saque do lucro sai do giro mas NÃO vira despesa (lucro intocado)', async () => {
   const C = await giro();
-  // cofre +500 − compra 30 − render 145 = +325 (a render fica paga de propósito aqui)
-  assert.equal(C.saldo_cents, B.saldo_cents + 50000 - 3000 - 14500, 'checkpoint: render fica paga ao fim do teste anterior');
+  // cofre +500 − render 145 = +355 (a render fica paga de propósito aqui). Os R$30 de
+  // estoque NÃO entram: produto é 🧊 ativo, não saída de caixa (CEO 08/01).
+  assert.equal(C.saldo_cents, B.saldo_cents + 50000 - 14500, 'checkpoint: render fica paga ao fim do teste anterior');
   const before = (await request('GET', '/api/financial/summary', { token: TOKEN })).body.summary;
   const c = await request('POST', '/api/financial/cash-ledger', { token: TOKEN, body: { direction: 'saque', description: 'meu lucro de dezembro', amount_cents: 10000 } });
   assert.equal(c.status, 200, JSON.stringify(c.body));
