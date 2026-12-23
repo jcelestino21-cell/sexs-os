@@ -125,3 +125,25 @@ test('recebimento de acerto e "receber" baixado entram no giro', async () => {
   assert.equal(g.outros_entradas_cents - C.outros_entradas_cents, 5000);
   assert.equal(g.saldo_cents, C.saldo_cents + 8000 + 5000, 'tudo somado bate');
 });
+
+test('✓ paguei da LISTA de fixas desconta do giro (bug de 08/01: pagava e não abatia)', async () => {
+  const C = await giro();
+  const fx = await request('POST', '/api/financial/fixed-expenses', { token: TOKEN, body: { name: 'Render do teste', amount_cents: 3500, due_day: 5 } });
+  assert.equal(fx.status, 200, JSON.stringify(fx.body));
+  let g = await giro();
+  assert.equal(g.fixas_pagas_cents, C.fixas_pagas_cents, 'cadastro de fixa não mexe no caixa');
+  assert.equal(g.saldo_cents, C.saldo_cents);
+  const p = await request('POST', `/api/financial/fixed-expenses/${fx.body.expense.id}/pay`, { token: TOKEN, body: {} });
+  assert.equal(p.body.paid, true);
+  g = await giro();
+  assert.equal(g.fixas_pagas_cents - C.fixas_pagas_cents, 3500, 'marcou ✓ → saiu do giro');
+  assert.equal(g.saldo_cents, C.saldo_cents - 3500);
+  // caderno não pode cobrar a mesma conta de novo (dupla contagem)
+  const dup = await request('POST', '/api/financial/cash-ledger', { token: TOKEN, body: { direction: 'pagar', description: 'pagar a render do teste', amount_cents: 3500 } });
+  assert.equal(dup.status, 400, 'gêmea de fixa é barrada: ' + JSON.stringify(dup.body));
+  assert.match(dup.body.error, /duas vezes/);
+  // desfazer o ✓ devolve
+  await request('POST', `/api/financial/fixed-expenses/${fx.body.expense.id}/pay`, { token: TOKEN, body: {} });
+  g = await giro();
+  assert.equal(g.saldo_cents, C.saldo_cents, 'desfez a marca → dinheiro volta ao giro');
+});

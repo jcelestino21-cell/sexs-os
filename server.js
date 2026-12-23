@@ -1903,11 +1903,13 @@ router.get('/api/financial/cash-ledger', requireCapability('financial:read', (re
     const outLedger = db.prepare("SELECT COALESCE(SUM(amount_cents),0) t FROM cash_ledger WHERE direction = 'pagar' AND status = 'pago' AND description NOT LIKE '💸%'").get().t;
     const saque     = db.prepare("SELECT COALESCE(SUM(amount_cents),0) t FROM cash_ledger WHERE direction = 'pagar' AND status = 'pago' AND description LIKE '💸%'").get().t;
     const merch     = db.prepare('SELECT COALESCE(SUM(quantity_purchased * unit_cost_cents),0) t FROM stock_lots').get().t;
+    // fixas pagas pelo "✓ paguei" da lista (uma marca por mês; desfazer some com a marca)
+    const fixas     = db.prepare('SELECT COALESCE(SUM(e.amount_cents),0) t FROM fixed_expense_payments p JOIN fixed_expenses e ON e.id = p.fixed_expense_id').get().t;
     const money_in  = inLedger + received;
-    const money_out = outLedger + saque + merch;
+    const money_out = outLedger + saque + merch + fixas;
     const giro = {
       abertura_cents: opening, entradas_cents: money_in, saidas_cents: money_out,
-      compras_meradoria_cents: merch, contas_pagas_cents: outLedger, saques_cents: saque,
+      compras_meradoria_cents: merch, contas_pagas_cents: outLedger, fixas_pagas_cents: fixas, saques_cents: saque,
       recebimentos_cents: received, outros_entradas_cents: inLedger,
       saldo_cents: opening + money_in - money_out,
     };
@@ -1925,6 +1927,16 @@ router.post('/api/financial/cash-ledger', requireCapability('financial:write', a
     const direction = dirRaw === 'receber' ? 'receber' : 'pagar';
     let description = String(b.description || '').trim().slice(0, 120);
     if (isSaque && !description.startsWith('💸')) description = ('💸 ' + description).slice(0, 120);
+    // dupla contagem: se a conta tem o nome de uma fixa cadastrada, o ✓ da lista já
+    // desconta do giro — lançar também no caderno debitaria 2×. Barrado na entrada.
+    if (!isSaque && direction === 'pagar') {
+      const dkey = description.toLowerCase().trim();
+      const gêmea = db.prepare('SELECT name FROM fixed_expenses WHERE active = 1').all().find((f) => {
+        const n = String(f.name || '').toLowerCase().trim();
+        return n && (dkey === n || dkey.includes(n) || n.includes(dkey));
+      });
+      if (gêmea) return sendJson(res, 400, { error: `Essa despesa é uma conta fixa cadastrada — use o "✓ paguei" dela na própria lista, senão o caixa desconta duas vezes.` });
+    }
     const amount = Math.round(Number(b.amount_cents));
     const dueRaw = String(b.due_month || '').trim();
     const dueMonth = /^\d{4}-\d{2}$/.test(dueRaw) ? dueRaw : new Date().toISOString().slice(0, 7);
