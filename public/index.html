@@ -2245,7 +2245,7 @@ async function renderFinancial() {
     var storyHtml = '';
     if (storyRows.length) {
       storyHtml = '<div class="panel" style="margin-bottom:16px">' +
-        '<div class="st" style="margin-top:0">📖 Movimentação do mês — ' + monthCur.split('-').reverse().join('/') + '<span style="font-weight:400;font-size:11px;color:var(--t3)"> · o que fechou aqui fica pra sempre neste mês (real); o kit renovado já chega como previsão do mês em que vai fechar</span></div>' +
+        '<div class="st" style="margin-top:0">📖 Movimentação do mês — ' + ledgerMonth.split('-').reverse().join('/') + '<span style="font-weight:400;font-size:11px;color:var(--t3)"> · o que fechou aqui fica pra sempre neste mês (real); o kit renovado já chega como previsão do mês em que vai fechar</span></div>' +
         '<div style="overflow-x:auto"><table style="width:100%;font-size:12px"><tr><th style="text-align:left">Menina</th><th style="text-align:left">Fechou neste mês (REAL)</th><th style="text-align:center">Acerto</th><th style="text-align:left">🔁 Kit novo — previsão</th></tr>' +
         storyRows.map(function(r){
           var cl = (r.closed || [])[0];
