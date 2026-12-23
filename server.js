@@ -1977,21 +1977,38 @@ router.get('/api/financial/cash-ledger', requireCapability('financial:read', (re
     // mostrando '−145' num mês em que o dinheiro entrou. Antes do mês da âncora continua
     // tudo de fora (era exatamente isso que a âncora existia para impedir).
     const anchRaw = cs.a || process.env.SEXSOS_GIRO_ANCHOR || '2026-12-23 00:00:00';
-    const anch = String(anchRaw).slice(0, 7) + '-01 00:00:00';
+    // 🗝️ CEO 08/01: "o mês conta inteiro, do dia primeiro até o último dia — tudo que
+    // aconteceu dentro daquele mês tem que aparecer no financeiro". A âncora deixou de ser
+    // um dia de corte e passou a ser o PRIMEIRO MÊS controlado: o bolso mostra o mês que
+    // está na tela, sem somar meses anteriores e sem o mês seguinte vazar para dentro.
+    const mesAncora = String(anchRaw).slice(0, 7);
+    let mesCaixa = /^\d{4}-\d{2}$/.test(m) ? m : mesAncora;
+    if (mesCaixa < mesAncora) mesCaixa = mesAncora;
+    const mesSeguinte = (iso) => { const p = iso.split('-').map(Number); return p[1] === 12 ? (p[0] + 1) + '-01' : p[0] + '-' + String(p[1] + 1).padStart(2, '0'); };
+    const de = mesCaixa + '-01 00:00:00';
+    const ate = mesSeguinte(mesCaixa) + '-01 00:00:00';
     let rpCols = [];
     try { rpCols = db.prepare('PRAGMA table_info(receivable_payments)').all().map((c) => c.name); } catch (e) {}
     const rpDate = rpCols.indexOf('paid_at') >= 0 ? 'COALESCE(paid_at, created_at)' : 'created_at';
-    const inLedger = db.prepare("SELECT COALESCE(SUM(amount_cents),0) t FROM cash_ledger WHERE direction = 'receber' AND status = 'pago' AND COALESCE(paid_at, created_at) >= ?").get(anch).t;
-    const received = db.prepare('SELECT COALESCE(SUM(amount_cents),0) t FROM receivable_payments WHERE ' + rpDate + ' >= ?').get(anch).t;
-    const outLedger = db.prepare("SELECT COALESCE(SUM(amount_cents),0) t FROM cash_ledger WHERE direction = 'pagar' AND status = 'pago' AND description NOT LIKE '💸%' AND source_pool = 'giro' AND COALESCE(paid_at, created_at) >= ?").get(anch).t;
-    const outLucro  = db.prepare("SELECT COALESCE(SUM(amount_cents),0) t FROM cash_ledger WHERE direction = 'pagar' AND status = 'pago' AND description NOT LIKE '💸%' AND source_pool = 'lucro' AND COALESCE(paid_at, created_at) >= ?").get(anch).t;
-    const saque     = db.prepare("SELECT COALESCE(SUM(amount_cents),0) t FROM cash_ledger WHERE direction = 'pagar' AND status = 'pago' AND description LIKE '💸%' AND COALESCE(paid_at, created_at) >= ?").get(anch).t;
-    const merch     = db.prepare('SELECT COALESCE(SUM(quantity_purchased * unit_cost_cents),0) t FROM stock_lots WHERE created_at >= ?').get(anch).t;
+    // UMA função para todas as somas da janela — assim nenhuma query esquece o teto do mês
+    const janela = (a, b) => ({
+      inLedger:   db.prepare("SELECT COALESCE(SUM(amount_cents),0) t FROM cash_ledger WHERE direction = 'receber' AND status = 'pago' AND COALESCE(paid_at, created_at) >= ? AND COALESCE(paid_at, created_at) < ?").get(a, b).t,
+      received:   db.prepare('SELECT COALESCE(SUM(amount_cents),0) t FROM receivable_payments WHERE ' + rpDate + ' >= ? AND ' + rpDate + ' < ?').get(a, b).t,
+      outLedger:  db.prepare("SELECT COALESCE(SUM(amount_cents),0) t FROM cash_ledger WHERE direction = 'pagar' AND status = 'pago' AND description NOT LIKE '💸%' AND source_pool = 'giro' AND COALESCE(paid_at, created_at) >= ? AND COALESCE(paid_at, created_at) < ?").get(a, b).t,
+      outLucro:   db.prepare("SELECT COALESCE(SUM(amount_cents),0) t FROM cash_ledger WHERE direction = 'pagar' AND status = 'pago' AND description NOT LIKE '💸%' AND source_pool = 'lucro' AND COALESCE(paid_at, created_at) >= ? AND COALESCE(paid_at, created_at) < ?").get(a, b).t,
+      saque:      db.prepare("SELECT COALESCE(SUM(amount_cents),0) t FROM cash_ledger WHERE direction = 'pagar' AND status = 'pago' AND description LIKE '💸%' AND COALESCE(paid_at, created_at) >= ? AND COALESCE(paid_at, created_at) < ?").get(a, b).t,
+      merch:      db.prepare('SELECT COALESCE(SUM(quantity_purchased * unit_cost_cents),0) t FROM stock_lots WHERE created_at >= ? AND created_at < ?').get(a, b).t,
+      fixas:      db.prepare('SELECT COALESCE(SUM(e.amount_cents),0) t FROM fixed_expense_payments p JOIN fixed_expenses e ON e.id = p.fixed_expense_id WHERE p.paid_at >= ? AND p.paid_at < ?').get(a, b).t,
+      fixasLucro: db.prepare("SELECT COALESCE(SUM(e.amount_cents),0) t FROM fixed_expense_payments p JOIN fixed_expenses e ON e.id = p.fixed_expense_id WHERE p.pool = 'lucro' AND p.paid_at >= ? AND p.paid_at < ?").get(a, b).t,
+    });
+    const J = janela(de, ate);
+    const { inLedger, received, outLedger, outLucro, saque, merch, fixas, fixasLucro } = J;
     const merchHist = db.prepare('SELECT COALESCE(SUM(quantity_purchased * unit_cost_cents),0) t FROM stock_lots').get().t;
-    // fixas pagas pelo "✓ paguei" da lista (uma marca por mês; desfazer some com a marca)
-    // fixas: contam pelo clique real (desfazer remove a linha — nada some do nada)
-    const fixas     = db.prepare('SELECT COALESCE(SUM(e.amount_cents),0) t FROM fixed_expense_payments p JOIN fixed_expenses e ON e.id = p.fixed_expense_id WHERE p.paid_at >= ?').get(anch).t;
-    const fixasLucro= db.prepare("SELECT COALESCE(SUM(e.amount_cents),0) t FROM fixed_expense_payments p JOIN fixed_expenses e ON e.id = p.fixed_expense_id WHERE p.pool = 'lucro' AND p.paid_at >= ?").get(anch).t;
+    // 🧊 o que veio dos meses anteriores (dentro do período controlado) é saldo que CHEGA,
+    // não mês somado dentro do movimento: aparece numa linha separada do card.
+    const J0 = (mesCaixa === mesAncora) ? null : janela(mesAncora + '-01 00:00:00', de);
+    const trazidoGiro  = J0 ? (J0.inLedger + J0.received - J0.outLedger - (J0.fixas - J0.fixasLucro) - J0.merch) : 0;
+    const trazidoLucro = J0 ? (-(J0.outLucro + J0.saque + J0.fixasLucro)) : 0;
     const money_in  = inLedger + received;
     const fixasGiro = fixas - fixasLucro;
     const money_out = outLedger + outLucro + saque + merch + fixas;
@@ -1999,16 +2016,18 @@ router.get('/api/financial/cash-ledger', requireCapability('financial:read', (re
       abertura_cents: opening, entradas_cents: money_in, saidas_cents: money_out,
       compras_meradoria_cents: merch, contas_pagas_cents: outLedger, fixas_pagas_cents: fixas, fixas_do_lucro_cents: fixasLucro, saques_cents: saque,
       recebimentos_cents: received, outros_entradas_cents: inLedger, fixas_do_giro_cents: fixasGiro,
-      saldo_cents: opening + money_in - money_out,
-      contas_do_lucro_cents: outLucro, anchor: anch, compras_historico_cents: merchHist,
+      saldo_cents: opening + trazidoGiro + trazidoLucro + money_in - money_out,
+      periodo_mes: mesCaixa, janela_de: de, janela_ate: ate,
+      trazido_giro_cents: trazidoGiro, trazido_lucro_cents: trazidoLucro,
+      contas_do_lucro_cents: outLucro, anchor: de, compras_historico_cents: merchHist,
     };
     // 🎒 DOIS BOLSOS (visão da CEO 08/01): GIRO = dinheiro da empresa que tem que voltar
     // em produto; LUCRO = o que é dela. Cada saída declara de onde saiu. Compra de
     // mercadoria não CONSOME o giro — ela TRANSFORMA caixa em produto (o valor volta a
     // existir como 'giro parado', mais abaixo). Assim o número para de mentir sobre
     // dinheiro que saiu antes de o sistema existir.
-    giro.bolso_giro_cents  = opening + money_in - outLedger - fixasGiro - merch;
-    giro.bolso_lucro_cents = -(outLucro + saque + fixasLucro);
+    giro.bolso_giro_cents  = opening + trazidoGiro + money_in - outLedger - fixasGiro - merch;
+    giro.bolso_lucro_cents = trazidoLucro - (outLucro + saque + fixasLucro);
     // 🧊 GIRO PARADO (pedido da CEO 08/01: "o que existe é faturamento, lucro e giro") —
     // as mercadorias que ainda não viraram dinheiro, a PREÇO DE CUSTO (mesma média
     // ponderada do fechamento): unidades nas bolsas (disponíveis) + depósito. É o valor
