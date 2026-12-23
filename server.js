@@ -1913,6 +1913,24 @@ router.get('/api/financial/cash-ledger', requireCapability('financial:read', (re
       recebimentos_cents: received, outros_entradas_cents: inLedger,
       saldo_cents: opening + money_in - money_out,
     };
+    // 🧊 GIRO PARADO (pedido da CEO 08/01: "o que existe é faturamento, lucro e giro") —
+    // as mercadorias que ainda não viraram dinheiro, a PREÇO DE CUSTO (mesma média
+    // ponderada do fechamento): unidades nas bolsas (disponíveis) + depósito. É o valor
+    // que na ponta do mês tem que voltar em caixa ou em produto.
+    const { weightedAverageCostCents } = require('./src/costCalc');
+    let emBolsas = 0, unidadesBolsas = 0;
+    for (const it of db.prepare(`SELECT ki.product_id, SUM(ki.quantity_available) q FROM kit_items ki JOIN kits k ON k.id = ki.kit_id WHERE k.status IN ('entregue','aguardando_fechamento') GROUP BY ki.product_id`).all()) {
+      const v = Math.round((it.q || 0) * weightedAverageCostCents(it.product_id));
+      if (v > 0) { emBolsas += v; unidadesBolsas += (it.q || 0); }
+    }
+    let emDeposito = 0, unidadesDeposito = 0;
+    for (const st of db.prepare('SELECT product_id, SUM(quantity) q FROM stock_movements GROUP BY product_id HAVING q > 0').all()) {
+      const v = Math.round(st.q * weightedAverageCostCents(st.product_id));
+      if (v > 0) { emDeposito += v; unidadesDeposito += st.q; }
+    }
+    giro.em_bolsas_cents = emBolsas; giro.unidades_bolsas = unidadesBolsas;
+    giro.em_deposito_cents = emDeposito; giro.unidades_deposito = unidadesDeposito;
+    giro.parado_total_cents = emBolsas + emDeposito;
     sendJson(res, 200, { month: m, items, settlements, ignored, giro });
   } catch (e) { sendJson(res, 400, { error: e.message }); }
 }));

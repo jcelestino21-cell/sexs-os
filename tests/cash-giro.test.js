@@ -72,6 +72,8 @@ test('compra de mercadoria sai do giro automaticamente (sem lançar em lugar nen
   const g = await giro();
   assert.equal(g.compras_meradoria_cents - B.compras_meradoria_cents, 3000, '2 × R$15 saíram do caixa sozinhas');
   assert.equal(g.saldo_cents, B.saldo_cents + 50000 - 3000);
+  assert.ok(g.parado_total_cents >= 3000, 'as 2 bolsinhas aparecem como giro parado');
+  assert.ok(g.em_deposito_cents - B.em_deposito_cents === 3000 || g.em_bolsas_cents > 0, 'custo médio (R$15/un) atribuído a bolsa ou depósito');
 });
 
 test('conta do caderno só sai do caixa quando eu clico em "paguei"', async () => {
