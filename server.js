@@ -22,6 +22,7 @@ try { db.prepare('ALTER TABLE company_settings ADD COLUMN giro_opening_cents INT
 // bolso de origem ('giro' | 'lucro') de cada saída do caderno — CEO 08/01: "quero saber
 // DE ONDE saiu o dinheiro"
 // (o ALTER real acontece dentro da rota: db.js cria cash_ledger num bootstrap tardio)
+try { db.prepare("ALTER TABLE fixed_expense_payments ADD COLUMN pool TEXT NOT NULL DEFAULT 'giro'").run(); } catch (e) {}
 const Router = require('./src/router');
 const auth = require('./src/auth');
 const { logAudit } = require('./src/audit');
@@ -94,6 +95,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS fixed_expense_payments (
   paid_at TEXT NOT NULL DEFAULT (datetime('now')),
   created_by INTEGER REFERENCES users(id),
   UNIQUE(fixed_expense_id, month)
+  pool TEXT NOT NULL DEFAULT 'giro', -- bolso de origem do pagamento (giro|lucro)
 )`);
 db.exec(`CREATE TABLE IF NOT EXISTS fixed_expenses (
   id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, amount_cents INTEGER NOT NULL,
@@ -1974,12 +1976,15 @@ router.get('/api/financial/cash-ledger', requireCapability('financial:read', (re
     const merch     = db.prepare('SELECT COALESCE(SUM(quantity_purchased * unit_cost_cents),0) t FROM stock_lots WHERE created_at >= ?').get(anch).t;
     const merchHist = db.prepare('SELECT COALESCE(SUM(quantity_purchased * unit_cost_cents),0) t FROM stock_lots').get().t;
     // fixas pagas pelo "✓ paguei" da lista (uma marca por mês; desfazer some com a marca)
-    const fixas     = db.prepare('SELECT COALESCE(SUM(e.amount_cents),0) t FROM fixed_expense_payments p JOIN fixed_expenses e ON e.id = p.fixed_expense_id WHERE p.month >= substr(?, 1, 7)').get(anch).t;   // fixas têm mês (YYYY-MM), não timestamp
+    // fixas: contam pelo clique real (desfazer remove a linha — nada some do nada)
+    const fixas     = db.prepare('SELECT COALESCE(SUM(e.amount_cents),0) t FROM fixed_expense_payments p JOIN fixed_expenses e ON e.id = p.fixed_expense_id WHERE p.created_at >= ?').get(anch).t;
+    const fixasLucro= db.prepare("SELECT COALESCE(SUM(e.amount_cents),0) t FROM fixed_expense_payments p JOIN fixed_expenses e ON e.id = p.fixed_expense_id WHERE p.pool = 'lucro' AND p.created_at >= ?").get(anch).t;
     const money_in  = inLedger + received;
+    const fixasGiro = fixas - fixasLucro;
     const money_out = outLedger + outLucro + saque + merch + fixas;
     const giro = {
       abertura_cents: opening, entradas_cents: money_in, saidas_cents: money_out,
-      compras_meradoria_cents: merch, contas_pagas_cents: outLedger, fixas_pagas_cents: fixas, saques_cents: saque,
+      compras_meradoria_cents: merch, contas_pagas_cents: outLedger, fixas_pagas_cents: fixas, fixas_do_lucro_cents: fixasLucro, saques_cents: saque,
       recebimentos_cents: received, outros_entradas_cents: inLedger,
       saldo_cents: opening + money_in - money_out,
       contas_do_lucro_cents: outLucro, anchor: anch, compras_historico_cents: merchHist,
@@ -1989,8 +1994,8 @@ router.get('/api/financial/cash-ledger', requireCapability('financial:read', (re
     // mercadoria não CONSOME o giro — ela TRANSFORMA caixa em produto (o valor volta a
     // existir como 'giro parado', mais abaixo). Assim o número para de mentir sobre
     // dinheiro que saiu antes de o sistema existir.
-    giro.bolso_giro_cents  = opening + money_in - outLedger - fixas - merch;
-    giro.bolso_lucro_cents = -outLucro - saque;
+    giro.bolso_giro_cents  = opening + money_in - outLedger - fixasGiro - merch;
+    giro.bolso_lucro_cents = -(outLucro + saque + fixasLucro);
     // 🧊 GIRO PARADO (pedido da CEO 08/01: "o que existe é faturamento, lucro e giro") —
     // as mercadorias que ainda não viraram dinheiro, a PREÇO DE CUSTO (mesma média
     // ponderada do fechamento): unidades nas bolsas (disponíveis) + depósito. É o valor
@@ -2097,8 +2102,9 @@ router.get('/api/financial/fixed-expenses', requireCapability('financial:read', 
     let m = String(url.searchParams.get('month') || '').trim();
     if (!/^\d{4}-\d{2}$/.test(m)) m = new Date().toISOString().slice(0, 7);
     const expenses = db.prepare(`
-      SELECT e.*, (SELECT p.paid_at FROM fixed_expense_payments p WHERE p.fixed_expense_id = e.id AND p.month = ?) AS paid_at
-      FROM fixed_expenses e WHERE e.active = 1 ORDER BY e.due_day, e.name`).all(m);
+      SELECT e.*, (SELECT p.paid_at FROM fixed_expense_payments p WHERE p.fixed_expense_id = e.id AND p.month = ?) AS paid_at,
+             (SELECT p.pool   FROM fixed_expense_payments p WHERE p.fixed_expense_id = e.id AND p.month = ?) AS paid_pool
+      FROM fixed_expenses e WHERE e.active = 1 ORDER BY e.due_day, e.name`).all(m, m);
     sendJson(res, 200, { month: m, expenses: expenses.map(e => ({ ...e, paid: !!e.paid_at })) });
   } catch (e) { sendJson(res, 400, { error: e.message }); }
 }));
@@ -2118,7 +2124,7 @@ router.post('/api/financial/fixed-expenses/:id/pay', requireCapability('financia
     if (!/^\d{4}-\d{2}$/.test(m)) m = new Date().toISOString().slice(0, 7);
     const cur = db.prepare('SELECT 1 AS x FROM fixed_expense_payments WHERE fixed_expense_id = ? AND month = ?').get(id, m);
     if (cur) db.prepare('DELETE FROM fixed_expense_payments WHERE fixed_expense_id = ? AND month = ?').run(id, m);
-    else db.prepare('INSERT INTO fixed_expense_payments (fixed_expense_id, month, created_by) VALUES (?,?,?)').run(id, m, req.user.id);
+    else db.prepare('INSERT INTO fixed_expense_payments (fixed_expense_id, month, created_by, pool) VALUES (?,?,?,?)').run(id, m, req.user.id, String(b.pool || '') === 'lucro' ? 'lucro' : 'giro');
     logAudit({ actorUserId: req.user.id, actorLabel: req.user.name, action: cur ? 'fixed_expense.unpaid' : 'fixed_expense.paid', entityType: 'fixed_expense', entityId: id,
                details: { month: m, name: exp.name, amount_cents: exp.amount_cents } });
     sendJson(res, 200, { ok: true, paid: !cur, month: m });
