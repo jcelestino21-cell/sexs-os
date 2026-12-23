@@ -110,7 +110,10 @@ function financialSummary(month) {
   const PERIOD_EXPR = /^\d{4}$/.test(mRaw) ? "'%Y'" : "'%Y-%m'";
   if (/^\d{4}-\d{2}$/.test(mRaw)) period = mRaw;
   else if (/^\d{4}$/.test(mRaw)) period = mRaw;
-  const closureWhere = period ? " WHERE (strftime(" + PERIOD_EXPR + ", kc.created_at) = ? AND NOT EXISTS (SELECT 1 FROM receivable_payments rp0 WHERE rp0.kit_id = kc.kit_id)) OR EXISTS (SELECT 1 FROM receivable_payments rp1 WHERE rp1.kit_id = kc.kit_id AND strftime(" + PERIOD_EXPR + ", rp1.created_at) = ?)" : '';
+    // Regra contábil da CEO (08/01): o mês de um kit é QUANDO ELE FECHA. Renovação para
+    // o mês seguinte não mexe no faturamento do mês atual, e recebimento pago depois fica
+    // no bolso de caixa, não no faturamento. Simples: closures do mês, nada mais.
+    const closureWhere = period ? " WHERE strftime(" + PERIOD_EXPR + ", kc.created_at) = ?" : '';
   const expenseWhere = period ? " WHERE strftime(" + PERIOD_EXPR + ", created_at) = ?" : '';
   const periodArgs = period ? [period] : [];
   // Faturamento CONFIRMADO: só kits encerrados. Vendas informadas/kits em andamento
@@ -124,7 +127,7 @@ function financialSummary(month) {
            COALESCE(SUM(gross_profit_cents),0) as gross_profit,
            COUNT(*) as closed_kits
     FROM kit_closures kc${closureWhere}
-  `).get(...(period ? [period, period] : []));
+  `).get(...(period ? [period] : []));
 
   // Valor VENDIDO INFORMADO (ainda não confirmado) — só para visibilidade, nunca
   // somado ao faturamento confirmado.
@@ -140,7 +143,12 @@ function financialSummary(month) {
   // ⚠️ commission_payments não tem created_at — a data dela é paid_at. No modo acumulado o
   // WHERE vem vazio e o bug fica invisível; com filtro de mês, 'created_at' derrubava o
   // SELECT inteiro ("Erro interno do servidor"). Agora a cláusula usa a coluna certa.
-  const paidWhere = expenseWhere ? expenseWhere.replace('created_at', 'paid_at') : '';
+  // 'paid_at' só existe no banco de produção (migrado à mão em algum momento); no schema
+  // novo a data de comissão é created_at. Detectar em vez de assumption — senão o filtro
+  // mensal quebra em qualquer banco recém-criado (testes) com 'no such column'.
+  const cpCols = db.prepare('PRAGMA table_info(commission_payments)').all().map((c) => c.name);
+  const paidCol = cpCols.includes('paid_at') ? 'paid_at' : 'created_at';
+  const paidWhere = expenseWhere ? expenseWhere.replace('created_at', paidCol) : '';
   const commissionPaid = db.prepare(`SELECT COALESCE(SUM(amount_cents),0) as total FROM commission_payments${paidWhere}`).get(...periodArgs);
   const receivedFromResellers = db.prepare(`SELECT COALESCE(SUM(amount_cents),0) as total FROM receivable_payments${expenseWhere}`).get(...periodArgs);
   const fixed = db.prepare('SELECT COALESCE(SUM(amount_cents),0) as total FROM fixed_expenses WHERE active=1').get();

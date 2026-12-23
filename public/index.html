@@ -2241,15 +2241,20 @@ async function renderFinancial() {
     // 📆 Ciclo em aberto: previsão viva por revendedora com kit na rua (endpoint dedicado,
     // que usa a mesma régua de custo/comissão do fechamento — o "tem que bater" é por construção).
     var cf = cfData || { kits: [], totals: {} };
+    var cfMes = finMode === 'year' ? '' : (localStorage.getItem('sexs_fin_month') || new Date().toISOString().slice(0,7));
+    (function(){ var all=(cfData&&cfData.kits)||[]; var fora=all.filter(function(r){return cfMes && r.fechar_em && r.fechar_em!==cfMes;});
+      var dentro=all.filter(function(r){return fora.indexOf(r)===-1;});
+      cfData=Object.assign({},cfData,{kits:dentro}); window.__cfFora = fora; })();
     var cycleKits = cf.kits || [];
     var cycleHtml = '<div class="panel" style="margin-bottom:16px">' +
       '<div class="st" style="margin-top:0">📆 Ciclo em aberto — ' + cycleKits.length + ' kit(s) na rua' +
       '<span style="font-weight:400;font-size:11px;color:var(--t3)"> · anda conforme elas vendem; encerre o kit pra virar número real do mês</span></div>';
     if (!cycleKits.length) {
-      cycleHtml += '<div style="padding:12px;color:var(--t3);font-size:12px">Nenhum kit em aberto — bom momento pra montar os kits do novo ciclo.</div></div>';
+      cycleHtml += '<div style="padding:12px;color:var(--t3);font-size:12px">Nenhum kit em aberto — bom momento pra montar os kits do novo ciclo.</div></div>'; + ((window.__cfFora||[]).length ? '<div style=\"padding:10px 12px;font-size:12px;color:var(--t3)\">👉 ' + window.__cfFora.length + ' kit(s) renovado(s) contam no mês do fechamento deles (' + Array.from(new Set(window.__cfFora.map(function(r){return r.fechar_em ? r.fechar_em.split('-').reverse().join('/') : '?'}))).join(', ') + ')</div>' : '')
     } else {
       var cft = cf.totals || {};
-      cycleHtml += '<div style="overflow-x:auto"><table style="width:100%;font-size:12.5px"><tr><th style="text-align:left">Revendedora</th><th style="text-align:center">Kit</th><th style="text-align:center" title="entrega + 30 dias: kit entregue dia 20 fecha dia 20 do mês seguinte e já conta como faturamento dele">Fecha em</th><th style="text-align:right">Vendido</th><th style="text-align:right">Você recebe</th><th style="text-align:right">🔄 Giro</th><th style="text-align:right">📈 Lucro previsto</th><th style="text-align:right">Acerto</th></tr>' +
+      var fora = window.__cfFora || [];
+      cycleHtml += (fora.length ? '<div style=\"padding:8px 12px 0;font-size:11.5px;color:var(--t3)\">👉 ' + fora.length + ' kit(s) renovado(s) NÃO entram aqui — contam só no faturamento do mês do fechamento (' + Array.from(new Set(fora.map(function(r){return r.fechar_em ? r.fechar_em.split('-').reverse().join('/') : '?'}))).join(', ') + ')</div>' : '') + '<div style="overflow-x:auto"><table style="width:100%;font-size:12.5px"><tr><th style="text-align:left">Revendedora</th><th style="text-align:center">Kit</th><th style="text-align:center" title="entrega + 30 dias: kit entregue dia 20 fecha dia 20 do mês seguinte e já conta como faturamento dele">Fecha em</th><th style="text-align:right">Vendido</th><th style="text-align:right">Você recebe</th><th style="text-align:right">🔄 Giro</th><th style="text-align:right">📈 Lucro previsto</th><th style="text-align:right">Acerto</th></tr>' +
         cycleKits.map(function(r){
           var vendido = r.sold_confirmada_cents + r.sold_informada_cents;
           var giro = r.giro_confirmado_cents + r.giro_informado_cents;
@@ -2316,7 +2321,7 @@ async function renderFinancial() {
       var saldoG = g.saldo_cents;
       var setG = function(){ var v = (document.getElementById('lg-abertura') || {}).value; if (v === undefined) return; var c = Math.round(parseFloat(String(v).replace(',', '.')) * 100); if (!isFinite(c) || c < 0) return toast('valor inválido'); api('/api/financial/cash-ledger/opening', { method: 'POST', body: JSON.stringify({ amount_cents: c }) }).then(function(){ toast('Abertura do cofre salva 💰', 'ok'); renderFinancial(); }).catch(function(e){ toast('Erro: ' + e.message); }); };
       window.__setGiroOpening = setG;
-      giroHtml = '<div style="background:var(--p2);border:1px solid var(--bd);border-left:4px solid ' + (saldoG < 0 ? '#f87171' : '#34d399') + ';border-radius:var(--r2);padding:12px 14px;margin-bottom:12px">' +
+      giroHtml = '<div style="background:var(--p2);border:1px solid var(--bd);border-left:4px solid ' + ((g.bolso_giro_cents || 0) < 0 ? '#f87171' : '#34d399') + ';border-radius:var(--r2);padding:12px 14px;margin-bottom:12px">' +
         '<div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:6px">' +
           '<span style="font-size:11px;text-transform:uppercase;letter-spacing:1px;color:var(--t3)">🎒 Bolsos do dinheiro</span>' +
           '<span style="display:flex;gap:14px;align-items:baseline"><span style="font-size:10px;color:var(--t3)">🔄 giro</span><b style="font-size:18px;color:' + ((g.bolso_giro_cents || 0) < 0 ? '#f87171' : '#34d399') + '">' + f(g.bolso_giro_cents || 0) + '</b><span style="font-size:10px;color:var(--t3)">📈 lucro</span><b style="font-size:18px;color:' + ((g.bolso_lucro_cents || 0) < 0 ? '#f87171' : '#a78bfa') + '">' + f(g.bolso_lucro_cents || 0) + '</b></span>' +
