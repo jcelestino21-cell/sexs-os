@@ -94,8 +94,9 @@ db.exec(`CREATE TABLE IF NOT EXISTS fixed_expense_payments (
   month TEXT NOT NULL,
   paid_at TEXT NOT NULL DEFAULT (datetime('now')),
   created_by INTEGER REFERENCES users(id),
+  -- bolso de origem do pagamento (giro|lucro): CEO 08/01 "esse 145 tem que sair de algum bolso"
+  pool TEXT NOT NULL DEFAULT 'giro',
   UNIQUE(fixed_expense_id, month)
-  pool TEXT NOT NULL DEFAULT 'giro', -- bolso de origem do pagamento (giro|lucro)
 )`);
 db.exec(`CREATE TABLE IF NOT EXISTS fixed_expenses (
   id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, amount_cents INTEGER NOT NULL,
@@ -1977,8 +1978,8 @@ router.get('/api/financial/cash-ledger', requireCapability('financial:read', (re
     const merchHist = db.prepare('SELECT COALESCE(SUM(quantity_purchased * unit_cost_cents),0) t FROM stock_lots').get().t;
     // fixas pagas pelo "✓ paguei" da lista (uma marca por mês; desfazer some com a marca)
     // fixas: contam pelo clique real (desfazer remove a linha — nada some do nada)
-    const fixas     = db.prepare('SELECT COALESCE(SUM(e.amount_cents),0) t FROM fixed_expense_payments p JOIN fixed_expenses e ON e.id = p.fixed_expense_id WHERE p.created_at >= ?').get(anch).t;
-    const fixasLucro= db.prepare("SELECT COALESCE(SUM(e.amount_cents),0) t FROM fixed_expense_payments p JOIN fixed_expenses e ON e.id = p.fixed_expense_id WHERE p.pool = 'lucro' AND p.created_at >= ?").get(anch).t;
+    const fixas     = db.prepare('SELECT COALESCE(SUM(e.amount_cents),0) t FROM fixed_expense_payments p JOIN fixed_expenses e ON e.id = p.fixed_expense_id WHERE p.paid_at >= ?').get(anch).t;
+    const fixasLucro= db.prepare("SELECT COALESCE(SUM(e.amount_cents),0) t FROM fixed_expense_payments p JOIN fixed_expenses e ON e.id = p.fixed_expense_id WHERE p.pool = 'lucro' AND p.paid_at >= ?").get(anch).t;
     const money_in  = inLedger + received;
     const fixasGiro = fixas - fixasLucro;
     const money_out = outLedger + outLucro + saque + merch + fixas;
