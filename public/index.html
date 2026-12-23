@@ -2381,6 +2381,7 @@ async function renderFinancial() {
           ln('Comissões pagas às meninas', dCom, 'var(--dg)', '-') +
           ln('Despesas do mês (contas pagas)', dDesp, 'var(--dg)', '-') +
           (dSaq ? ln('Meu saque (vai pro bolso, não é despesa)', dSaq, 'var(--dg)', '-') : '') +
+          (g.despesas_a_marcar_cents ? '<div style="font-size:11px;color:#c9a227;padding:4px 0">🧾 há ' + g.despesas_a_marcar_n + ' conta(s) deste mês ainda sem o ✓ de paga — somam ' + f(g.despesas_a_marcar_cents) + ' e não entraram na conta acima.</div>' : '') +
           '<div style="display:flex;justify-content:space-between;gap:12px;padding:6px 0 2px;margin-top:4px;border-top:2px solid var(--ac);font-size:14px">' +
             '<b>Sobrou no caixa</b><b style="color:' + (dSobra < 0 ? '#f87171' : 'var(--ac)') + '">' + f(dSobra) + '</b></div>' +
           '<div style="height:12px;border-radius:6px;overflow:hidden;display:flex;margin:8px 0 6px;background:var(--p3)">' +
@@ -2393,6 +2394,7 @@ async function renderFinancial() {
           (g.abertura_cents ? ' &nbsp;(cofre ' + f(g.abertura_cents) + ')' : '') +
           ((g.trazido_giro_cents || g.trazido_lucro_cents) ? ' &nbsp;⟲&nbsp; veio de antes: 🔄 ' + f(g.trazido_giro_cents || 0) + ' · 📈 ' + f(g.trazido_lucro_cents || 0) : '') +
         '</div>' +
+        (g.antes_do_controle ? '<div style="font-size:11.5px;color:#c9a227;margin-top:4px">⏳ este mês é anterior ao controle do caixa: mostra o que aconteceu nele, mas não herda saldo de antes.</div>' : '') +
         '<div style="font-size:11.5px;color:var(--t3);margin-top:4px">🛒 ' + f(g.virou_produto_cents || 0) + ' em produto neste mês NÃO é despesa — virou estoque' +
           (g.parado_total_cents !== undefined ? ' · 🧊 parado no produto hoje: <b>' + f(g.parado_total_cents) + '</b> (bolsas ' + f(g.em_bolsas_cents) + ' · depósito ' + f(g.em_deposito_cents) + ')' : '') + '</div>' +
         (dSobra < 0 ? '<div style="font-size:11.5px;color:#f87171;margin-top:4px">⚠ neste mês saiu mais do que entrou — a "sobra" está negativa, então o giro a repor não tem caixa ainda.</div>' : '') +

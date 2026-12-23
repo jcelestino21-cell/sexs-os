@@ -1982,8 +1982,9 @@ router.get('/api/financial/cash-ledger', requireCapability('financial:read', (re
     // um dia de corte e passou a ser o PRIMEIRO MÊS controlado: o bolso mostra o mês que
     // está na tela, sem somar meses anteriores e sem o mês seguinte vazar para dentro.
     const mesAncora = String(anchRaw).slice(0, 7);
+    // ⚠ NÃO clampar: se a CEO pede 11/2026 ela tem que ver 11/2026. Antes, 'mesCaixa <
+    // mesAncora → mesAncora' fazia novembro mostrar o recebido e as contas de dezembro.
     let mesCaixa = /^\d{4}-\d{2}$/.test(m) ? m : mesAncora;
-    if (mesCaixa < mesAncora) mesCaixa = mesAncora;
     const mesSeguinte = (iso) => { const p = iso.split('-').map(Number); return p[1] === 12 ? (p[0] + 1) + '-01' : p[0] + '-' + String(p[1] + 1).padStart(2, '0'); };
     const de = mesCaixa + '-01 00:00:00';
     const ate = mesSeguinte(mesCaixa) + '-01 00:00:00';
@@ -2017,7 +2018,11 @@ router.get('/api/financial/cash-ledger', requireCapability('financial:read', (re
     const merchHist = db.prepare('SELECT COALESCE(SUM(quantity_purchased * unit_cost_cents),0) t FROM stock_lots').get().t;
     // 🧊 o que veio dos meses anteriores (dentro do período controlado) é saldo que CHEGA,
     // não mês somado dentro do movimento: aparece numa linha separada do card.
-    const J0 = (mesCaixa === mesAncora) ? null : janela(mesAncora + '-01 00:00:00', de);
+    // ⟲ só carregamos saldo a partir do mês da âncora (o que a CEO controla). Meses
+    // anteriores a dezembro mostram o que aconteceu NELES, mas não herdam saldo — não
+    // sabemos quanto tinha no Pix antes do sistema existir.
+    const antesDoControle = mesCaixa < mesAncora;
+    const J0 = (mesCaixa <= mesAncora) ? null : janela(mesAncora + '-01 00:00:00', de);
     // 🛒 compra de MERCADORIA não sai dos bolsos (CEO 08/01: "esses 657,09 não precisa
     // calcular, eles são produto, é estoque — não tem nada a ver com acerto, giro, lucro
     // nem despesa"). O dinheiro vira 🧊 estoque e aparece no cartão do giro parado.
@@ -2033,6 +2038,13 @@ router.get('/api/financial/cash-ledger', requireCapability('financial:read', (re
     const custoSaida = db.prepare("SELECT COALESCE(SUM(cost_of_goods_sold_cents),0) t FROM kit_closures WHERE strftime('%Y-%m', created_at) = ?").get(mesCaixa).t;
     const perdasMes  = db.prepare("SELECT COALESCE(SUM(write_off_cost_cents),0) t FROM kit_closures WHERE strftime('%Y-%m', created_at) = ?").get(mesCaixa).t;
     const despesasMes = fixas + outLedger + outLucro;
+    // contas do mês que ela ainda não marcou como pagas (aparecem como aviso no cartão —
+    // senão janeiro diz 'despesas R$0,00' e parece que as contas sumiram)
+    let aMarcar = 0, aMarcarN = 0;
+    try {
+      const am = db.prepare('SELECT COUNT(*) n, COALESCE(SUM(amount_cents),0) t FROM fixed_expenses WHERE active = 1 AND id NOT IN (SELECT fixed_expense_id FROM fixed_expense_payments WHERE month = ?)').get(mesCaixa);
+      aMarcar = am.t; aMarcarN = am.n;
+    } catch (e) {}
     const sobraMes = money_in - comissoes - despesasMes - saque;
     const giro = {
       abertura_cents: opening, entradas_cents: money_in, saidas_cents: money_out,
@@ -2040,6 +2052,8 @@ router.get('/api/financial/cash-ledger', requireCapability('financial:read', (re
       recebimentos_cents: received, outros_entradas_cents: inLedger, fixas_do_giro_cents: fixasGiro,
       virou_produto_cents: merch,
       comissoes_pagas_cents: comissoes, despesas_do_mes_cents: despesasMes,
+      despesas_a_marcar_cents: aMarcar, despesas_a_marcar_n: aMarcarN,
+      antes_do_controle: antesDoControle,
       sobrou_caixa_mes_cents: sobraMes, custo_produto_saiu_cents: custoSaida, perdas_mes_cents: perdasMes,
       divisao_giro_cents: custoSaida, divisao_lucro_cents: sobraMes - custoSaida,
       saldo_cents: opening + trazidoGiro + trazidoLucro + money_in - money_out,
