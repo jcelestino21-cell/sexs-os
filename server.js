@@ -1989,10 +1989,15 @@ router.get('/api/financial/cash-ledger', requireCapability('financial:read', (re
     const ate = mesSeguinte(mesCaixa) + '-01 00:00:00';
     let rpCols = [];
     try { rpCols = db.prepare('PRAGMA table_info(receivable_payments)').all().map((c) => c.name); } catch (e) {}
-    const rpDate = rpCols.indexOf('paid_at') >= 0 ? 'COALESCE(paid_at, created_at)' : 'created_at';
+    // 🩹 A data de cada tabela é o que EXISTE nela — no banco de produção a
+    // commission_payments tem paid_at e NÃO tem created_at (migrada à mão); em banco novo é
+    // o contrário. Assumir os dois quebrava o Financeiro inteiro com 'no such column'.
+    const colData = (cols) => (cols.indexOf('paid_at') >= 0 && cols.indexOf('created_at') >= 0)
+      ? 'COALESCE(paid_at, created_at)' : cols.indexOf('paid_at') >= 0 ? 'paid_at' : 'created_at';
+    const rpDate = colData(rpCols);
     let cpCols = [];
     try { cpCols = db.prepare('PRAGMA table_info(commission_payments)').all().map((c) => c.name); } catch (e) {}
-    const cpDate = cpCols.indexOf('paid_at') >= 0 ? 'COALESCE(paid_at, created_at)' : 'created_at';
+    const cpDate = colData(cpCols);
     // UMA função para todas as somas da janela — assim nenhuma query esquece o teto do mês
     const janela = (a, b) => ({
       inLedger:   db.prepare("SELECT COALESCE(SUM(amount_cents),0) t FROM cash_ledger WHERE direction = 'receber' AND status = 'pago' AND COALESCE(paid_at, created_at) >= ? AND COALESCE(paid_at, created_at) < ?").get(a, b).t,
