@@ -73,21 +73,29 @@ test('perfil da lista: quem tem kit aberto, quantas unidades na mão e o mês do
   kitB = openKit(A.rid2, '2026-12-22 18:32:00');
   itemA = line(kitA, A.pid, 3, 2500);
   line(kitB, A.pid, 1, 2200); // a Bia cobra mais barato no mesmo produto
+  // 1 venda lançada pela Ana e ainda sem a conferência da CEO: o card tem que mostrar isso
+  // como "lançado", senão a tela de perfil discorda da tabela do ciclo (2 números, mesma coisa)
+  db.prepare('UPDATE kit_items SET quantity_available = 2, quantity_pending_closure = 1 WHERE id = ?').run(itemA);
+  db.prepare("INSERT INTO kit_sales (kit_item_id, quantity, unit_price_cents, status, created_at) VALUES (?, 1, 2500, 'informada', '2026-12-22 20:00:00')").run(itemA);
 
   const r = await get('/api/admin/reseller-profiles', CEO);
   assert.equal(r.status, 200, JSON.stringify(r.body));
   const ana = r.body.profiles.find((p) => p.reseller_id === A.rid);
   assert.equal(ana.kit_id, kitA, 'o kit aberto dela aparece');
-  assert.equal(ana.units_in_hand, 3, 'as 3 unidades na mão dela');
-  assert.equal(ana.value_in_hand_cents, 7500, '75,00 em produto na mão dela');
+  assert.equal(ana.units_in_hand, 2, '2 na mão: das 3 entregues, 1 ela já lançou');
+  assert.equal(ana.value_in_hand_cents, 5000, '50,00 de produto ainda na mão dela');
+  assert.equal(ana.informed_in_kit_cents, 2500, 'o que ela lançou e você ainda não conferiu aparece como lançado');
+  assert.equal(ana.last_sale_at, '2026-12-22 20:00:00', 'a data do último lançamento aparece');
   assert.equal(ana.kit_fecha_em, '2026-12', 'fechamento = entrega + 30 dias');
-  assert.equal(ana.last_sale_at, null, 'sem lançamento ainda');
+  assert.notEqual(ana.last_sale_at, null, 'o lançamento dela aparece na lista');
 
   const p = await get(`/api/admin/reseller-profile/${A.rid}`, CEO);
   assert.equal(p.status, 200, JSON.stringify(p.body));
   assert.equal(p.body.items.length, 1, 'uma linha de produto no kit dela');
-  assert.equal(p.body.items[0].quantity_available, 3);
-  assert.equal(p.body.open_kit.summary.value_cents, 7500);
+  assert.equal(p.body.items[0].quantity_available, 2);
+  assert.equal(p.body.items[0].quantity_pending_closure, 1, 'a linha mostra o que está a conferir');
+  assert.equal(p.body.open_kit.summary.value_cents, 5000);
+  assert.equal(p.body.open_kit.summary.informed_cents, 2500, 'o valor lançado bate com a tabela do ciclo');
   assert.ok(p.body.candidates.some((c) => c.kit_id === kitB), 'lista quem pode receber');
   assert.equal(p.body.history.length, 0, 'sem ciclos fechados');
 });
@@ -96,8 +104,9 @@ test('🔄 transferir 1 unidade: sai de uma, entra na outra, estoque físico nã
   const movAntes = stockRows(A.pid);
   const r = await request('POST', '/api/admin/transfer-item', { token: CEO, body: { from_kit_id: kitA, to_kit_id: kitB, product_id: A.pid, quantity: 1, note: 'elas trocaram entre si' } });
   assert.equal(r.status, 200, 'transferência aceita: ' + JSON.stringify(r.body));
-  assert.equal(itemRow(kitA, A.pid).quantity_available, 2, 'Ana fica com 2 na mão');
+  assert.equal(itemRow(kitA, A.pid).quantity_available, 1, 'Ana fica com 1 na mão');
   assert.equal(itemRow(kitA, A.pid).quantity_delivered, 2, 'e o total entregue dela abaixa junto');
+  assert.equal(itemRow(kitA, A.pid).quantity_pending_closure, 1, 'o lançamento que ela fez fica onde está');
   assert.equal(itemRow(kitB, A.pid).quantity_available, 2, 'Bia recebe a unidade');
   assert.equal(itemRow(kitB, A.pid).unit_sale_price_cents, 2200, 'no destino vale o preço da Bia, não o da Ana');
   assert.equal(stockRows(A.pid), movAntes, 'NENHUM movimento de estoque: a peça não voltou pra estante');
@@ -114,10 +123,14 @@ test('🔄 transferir 1 unidade: sai de uma, entra na outra, estoque físico nã
 });
 
 test('transferir tudo que ela tem apaga a linha do kit de origem (não deixa fantasma)', async () => {
+  // deixa a linha da Ana só com unidade na mão: o lançamento a conferir volta para a estante
+  // dela mesma? não — aqui a CEO desfez o lançamento dela, então a linha fica limpa.
+  db.prepare('DELETE FROM kit_sales WHERE kit_item_id = ?').run(itemA);
+  db.prepare('UPDATE kit_items SET quantity_pending_closure = 0, quantity_available = 2 WHERE id = ?').run(itemA);
   const r = await request('POST', '/api/admin/transfer-item', { token: CEO, body: { from_kit_id: kitA, to_kit_id: kitB, product_id: A.pid, quantity: 2 } });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(itemRow(kitA, A.pid), null, 'a linha da Ana sumiu (zerada)');
-  assert.equal(itemRow(kitB, A.pid).quantity_available, 4, 'a Bia ficou com as 4');
+  assert.equal(itemRow(kitB, A.pid).quantity_available, 4, 'a Bia ficou com 4: 1 dela + 1 do teste anterior + 2 agora');
 });
 
 test('os NÃOs que ela precisa entender na hora', async () => {

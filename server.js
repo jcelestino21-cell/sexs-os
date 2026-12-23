@@ -4918,11 +4918,12 @@ function kitStockSummary(kitId) {
       COALESCE(SUM(quantity_confirmed_sold * unit_sale_price_cents),0) sold_cents,
       COALESCE(SUM(quantity_confirmed_sold),0) sold_un,
       COALESCE(SUM(quantity_pending_closure),0) pending_un,
+      COALESCE(SUM(quantity_pending_closure * unit_sale_price_cents),0) informed_cents,
       COALESCE(SUM(quantity_returned),0) returned_un,
       COALESCE(SUM(quantity_kept_by_reseller),0) kept_un,
       COALESCE(SUM(quantity_delivered),0) delivered_un
     FROM kit_items WHERE kit_id = ?`).get(kitId);
-  return r || { un: 0, value_cents: 0, sold_cents: 0, sold_un: 0, pending_un: 0, returned_un: 0, kept_un: 0, delivered_un: 0 };
+  return r || { un: 0, value_cents: 0, sold_cents: 0, sold_un: 0, pending_un: 0, informed_cents: 0, returned_un: 0, kept_un: 0, delivered_un: 0 };
 }
 function kitSettlement(kitId) {
   const c = db.prepare('SELECT * FROM kit_closures WHERE kit_id = ?').get(kitId);
@@ -4950,7 +4951,8 @@ router.get('/api/admin/reseller-profiles', requireAuth((req, res) => {
         due_total_cents: openDue.d, paid_total_cents: openDue.p, due_open_cents: Math.max(0, openDue.d - openDue.p),
         kit_id: kit ? kit.id : null, kit_status: kit ? kit.status : null, kit_delivered_at: kit ? kit.delivered_at : null,
         kit_fecha_em: kit ? fecharEmMes(kit.delivered_at || kit.created_at) : null,
-        units_in_hand: st ? st.un : 0, value_in_hand_cents: st ? st.value_cents : 0, sold_in_kit_cents: st ? st.sold_cents : 0 };
+        units_in_hand: st ? st.un : 0, value_in_hand_cents: st ? st.value_cents : 0, sold_in_kit_cents: st ? st.sold_cents : 0,
+        informed_in_kit_cents: st ? st.informed_cents : 0 };
     });
     sendJson(res, 200, { profiles, today: new Date().toISOString().slice(0, 10) });
   } catch (e) { sendJson(res, 400, { error: e.message }); }
