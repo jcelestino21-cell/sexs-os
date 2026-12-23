@@ -19,6 +19,9 @@ const db = require('./db');
 // 🔄 Caixa de giro (08/01): saldo inicial do dinheiro guardado da empresa — migration
 // idempotente; NULL = ainda não definido (a CEO lança na tela Financeiro).
 try { db.prepare('ALTER TABLE company_settings ADD COLUMN giro_opening_cents INTEGER').run(); } catch (e) {}
+// bolso de origem ('giro' | 'lucro') de cada saída do caderno — CEO 08/01: "quero saber
+// DE ONDE saiu o dinheiro"
+// (o ALTER real acontece dentro da rota: db.js cria cash_ledger num bootstrap tardio)
 const Router = require('./src/router');
 const auth = require('./src/auth');
 const { logAudit } = require('./src/audit');
@@ -1779,7 +1782,7 @@ router.get('/api/admin/cycle-forecast', requireAuth((req, res) => {
   try {
     const { weightedAverageCostCents } = require('./src/costCalc');
     const kits = db.prepare(`
-      SELECT k.id, k.status, k.created_at, r.name AS reseller, r.id AS reseller_id,
+      SELECT k.id, k.status, k.created_at, k.delivered_at, r.name AS reseller, r.id AS reseller_id,
              COALESCE(r.commission_pct, 0.30) AS commission_pct
       FROM kits k JOIN resellers r ON r.id = k.reseller_id
       WHERE k.status IN ('entregue','aguardando_fechamento')
@@ -1806,6 +1809,9 @@ router.get('/api/admin/cycle-forecast', requireAuth((req, res) => {
         commission_pct: k.commission_pct, qty_sold: qty,
         sold_informada_cents: soldI, sold_confirmada_cents: soldC,
         giro_informado_cents: giroI, giro_confirmado_cents: giroC,
+        // 👉 kit aberto depois do fechamento 'mora' no mês seguinte (entrega + 30 dias):
+        // kit entregue em 20/12 fecha ~20/01 e conta como faturamento de JANEIRO (CEO 08/01)
+        fechar_em: (function(){ var ref = k.delivered_at || k.created_at; if (!ref) return null; var d = new Date(String(ref).replace(' ', 'T') + 'Z'); d.setDate(d.getDate() + 30); return d.toISOString().slice(0, 7); })(),
         due_confirmed_cents: dueC, due_forecast_cents: dueAll,
         lucro_forecast_cents: dueAll - giroI - giroC,
         paid_cents: paid, pending_confirmed_cents: Math.max(0, dueC - paid) };
@@ -1865,6 +1871,7 @@ router.post('/api/financial/receivable-payments/:id/delete', requireCapability('
 // sistema calcula sozinho — ex.: "Flávia ainda não me passou o valor do mês anterior".
 router.get('/api/financial/cash-ledger', requireCapability('financial:read', (req, res) => {
   try {
+    try { db.prepare("ALTER TABLE cash_ledger ADD COLUMN source_pool TEXT NOT NULL DEFAULT 'giro'").run(); } catch (e) {}
     const url = new URL(req.url, 'http://local');
     let m = String(url.searchParams.get('month') || '').trim();
     if (!/^\d{4}-\d{2}$/.test(m)) m = new Date().toISOString().slice(0, 7);
@@ -1900,19 +1907,28 @@ router.get('/api/financial/cash-ledger', requireCapability('financial:read', (re
     const opening = (db.prepare('SELECT giro_opening_cents AS g FROM company_settings WHERE id = 1').get() || {}).g || 0;
     const inLedger = db.prepare("SELECT COALESCE(SUM(amount_cents),0) t FROM cash_ledger WHERE direction = 'receber' AND status = 'pago'").get().t;
     const received = db.prepare('SELECT COALESCE(SUM(amount_cents),0) t FROM receivable_payments').get().t;
-    const outLedger = db.prepare("SELECT COALESCE(SUM(amount_cents),0) t FROM cash_ledger WHERE direction = 'pagar' AND status = 'pago' AND description NOT LIKE '💸%'").get().t;
+    const outLedger = db.prepare("SELECT COALESCE(SUM(amount_cents),0) t FROM cash_ledger WHERE direction = 'pagar' AND status = 'pago' AND description NOT LIKE '💸%' AND source_pool = 'giro'").get().t;
+    const outLucro  = db.prepare("SELECT COALESCE(SUM(amount_cents),0) t FROM cash_ledger WHERE direction = 'pagar' AND status = 'pago' AND description NOT LIKE '💸%' AND source_pool = 'lucro'").get().t;
     const saque     = db.prepare("SELECT COALESCE(SUM(amount_cents),0) t FROM cash_ledger WHERE direction = 'pagar' AND status = 'pago' AND description LIKE '💸%'").get().t;
     const merch     = db.prepare('SELECT COALESCE(SUM(quantity_purchased * unit_cost_cents),0) t FROM stock_lots').get().t;
     // fixas pagas pelo "✓ paguei" da lista (uma marca por mês; desfazer some com a marca)
     const fixas     = db.prepare('SELECT COALESCE(SUM(e.amount_cents),0) t FROM fixed_expense_payments p JOIN fixed_expenses e ON e.id = p.fixed_expense_id').get().t;
     const money_in  = inLedger + received;
-    const money_out = outLedger + saque + merch + fixas;
+    const money_out = outLedger + outLucro + saque + merch + fixas;
     const giro = {
       abertura_cents: opening, entradas_cents: money_in, saidas_cents: money_out,
       compras_meradoria_cents: merch, contas_pagas_cents: outLedger, fixas_pagas_cents: fixas, saques_cents: saque,
       recebimentos_cents: received, outros_entradas_cents: inLedger,
       saldo_cents: opening + money_in - money_out,
+      contas_do_lucro_cents: outLucro,
     };
+    // 🎒 DOIS BOLSOS (visão da CEO 08/01): GIRO = dinheiro da empresa que tem que voltar
+    // em produto; LUCRO = o que é dela. Cada saída declara de onde saiu. Compra de
+    // mercadoria não CONSOME o giro — ela TRANSFORMA caixa em produto (o valor volta a
+    // existir como 'giro parado', mais abaixo). Assim o número para de mentir sobre
+    // dinheiro que saiu antes de o sistema existir.
+    giro.bolso_giro_cents  = opening + money_in - outLedger - fixas - merch;
+    giro.bolso_lucro_cents = -outLucro - saque;
     // 🧊 GIRO PARADO (pedido da CEO 08/01: "o que existe é faturamento, lucro e giro") —
     // as mercadorias que ainda não viraram dinheiro, a PREÇO DE CUSTO (mesma média
     // ponderada do fechamento): unidades nas bolsas (disponíveis) + depósito. É o valor
@@ -1937,6 +1953,7 @@ router.get('/api/financial/cash-ledger', requireCapability('financial:read', (re
 
 router.post('/api/financial/cash-ledger', requireCapability('financial:write', async (req, res) => {
   try {
+    try { db.prepare("ALTER TABLE cash_ledger ADD COLUMN source_pool TEXT NOT NULL DEFAULT 'giro'").run(); } catch (e) {}
     const b = await readJsonBody(req);
     const dirRaw = String(b.direction || '');
     // 'saque' respeita o CHECK antigo da tabela (só pagar/receber): vira um 'pagar'
@@ -1960,10 +1977,11 @@ router.post('/api/financial/cash-ledger', requireCapability('financial:write', a
     const dueMonth = /^\d{4}-\d{2}$/.test(dueRaw) ? dueRaw : new Date().toISOString().slice(0, 7);
     if (!description) return sendJson(res, 400, { error: 'descrição é obrigatória' });
     if (!(amount > 0)) return sendJson(res, 400, { error: 'informe um valor em centavos maior que zero' });
-    const info = db.prepare('INSERT INTO cash_ledger (direction, description, amount_cents, due_month, note, created_by) VALUES (?,?,?,?,?,?)')
-      .run(direction, description, amount, dueMonth, String(b.note || '').trim().slice(0, 200) || null, req.user.id);
+    const pool = isSaque ? 'lucro' : (String(b.source_pool || '') === 'lucro' ? 'lucro' : 'giro');
+    const info = db.prepare('INSERT INTO cash_ledger (direction, description, amount_cents, due_month, note, created_by, source_pool) VALUES (?,?,?,?,?,?,?)')
+      .run(direction, description, amount, dueMonth, String(b.note || '').trim().slice(0, 200) || null, req.user.id, pool);
     logAudit({ actorUserId: req.user.id, actorLabel: req.user.name, action: 'cash_ledger.create', entityType: 'cash_ledger', entityId: Number(info.lastInsertRowid),
-               details: { direction, description, amount_cents: amount, due_month: dueMonth } });
+               details: { direction, description, amount_cents: amount, due_month: dueMonth, source_pool: pool } });
     sendJson(res, 200, { ok: true, id: Number(info.lastInsertRowid) });
   } catch (e) { sendJson(res, 400, { error: e.message }); }
 }));

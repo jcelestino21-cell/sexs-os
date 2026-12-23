@@ -149,3 +149,22 @@ test('✓ paguei da LISTA de fixas desconta do giro (bug de 08/01: pagava e não
   g = await giro();
   assert.equal(g.saldo_cents, C.saldo_cents, 'desfez a marca → dinheiro volta ao giro');
 });
+
+test('DOIS BOLSOS: conta marcada "📈 do lucro" não encosta no bolso do giro (CEO 08/01)', async () => {
+  const C = await giro();
+  const r = await request('POST', '/api/financial/cash-ledger', { token: TOKEN, body: { direction: 'pagar', description: 'mala pra viagem', amount_cents: 5000, source_pool: 'lucro' } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  await request('POST', `/api/financial/cash-ledger/${r.body.id}/settle`, { token: TOKEN, body: {} });
+  let g = await giro();
+  assert.equal(g.contas_do_lucro_cents - C.contas_do_lucro_cents, 5000);
+  assert.equal(g.contas_pagas_cents, C.contas_pagas_cents, 'giro não foi tocado');
+  assert.equal(g.bolso_lucro_cents - C.bolso_lucro_cents, -5000, 'saiu do bolso do lucro');
+  assert.equal(g.bolso_giro_cents, C.bolso_giro_cents, 'bolso do giro intacto');
+  // saque vai todo pro bolso do lucro
+  assert.ok(g.bolso_lucro_cents <= -10000 - 5000, 'saque anterior também mora no lucro');
+  // e o kit aberto sabe em que mês vai fechar (entrega + 30)
+  const cf = await request('GET', '/api/admin/cycle-forecast', { token: TOKEN });
+  assert.equal(cf.status, 200);
+  const comKit = (cf.body.kits || []).find((x) => x.fechar_em);
+  if (comKit) assert.match(comKit.fechar_em, /^\d{4}-\d{2}$/, 'fechar_em é um mês YYYY-MM');
+});
