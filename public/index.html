@@ -2501,11 +2501,13 @@ async function renderFinancial() {
 
 async function addFixedExpense(){var n=$('#fixed-name').value.trim(), a=parseFloat($('#fixed-amount').value), d=parseInt($('#fixed-day').value); if(!n||!a||!d)return toast('Preencha nome, valor e dia.'); try{await api('/api/financial/fixed-expenses',{method:'POST',token:S.token,body:JSON.stringify({name:n,amount_cents:Math.round(a*100),due_day:d})});toast('Despesa fixa adicionada!','ok');renderFinancial();}catch(e){toast(e.message)}}
 function __fxMonth(){var el=document.querySelector('#finance-month');var m=(el&&el.value)||'';return /^\d{4}-\d{2}$/.test(m)?m:new Date().toISOString().slice(0,7);}
-async function payFixedExpense(id){var m=__fxMonth();
-  var pool=(window.__fxPool&&window.__fxPool[id])||'giro';
-  if(window.__fxUnpaid&&window.__fxUnpaid()&&pool==='giro'&&!confirm('Pagar esta conta do BOLSO DO GIRO (dinheiro da empresa que vira produto)?\n\nOK = giro · CANCELAR = lançar do LUCRO (sai do que é seu).')) pool='lucro';
+async function payFixedExpense(id){var m=__fxMonth();var e=(window.__fx||[]).find(function(x){return x.id===id})||{};
+  if(e.paid&&!confirm('Desfazer o pagamento de "'+(e.name||'conta')+'" em '+m+'? O dinheiro volta para o bolso de onde saiu.')) return;
+  var pool='giro';
+  if(!e.paid){var a=prompt('Você pagou esta conta de R$ '+(e.amount_cents/100).toFixed(2).replace('.',',')+'. De qual bolso saiu o dinheiro?\n\n1 = GIRO — da empresa: site, MEI, internet, embalagem, frete, produto\n2 = LUCRO — seu: bolsa, presente, gasto pessoal\n\nDigite 1 ou 2. (Cancelar = não marcar nada.)','1');
+    if(a===null) return; var t=String(a).trim().toLowerCase(); pool=(t==='2'||t==='l'||t.indexOf('lucro')===0)?'lucro':'giro';}
   try{var r=await api('/api/financial/fixed-expenses/'+id+'/pay',{method:'POST',token:S.token,body:JSON.stringify({month:m,pool:pool})});
-    toast(r.paid?('✓ paga em '+m+' — saiu do '+(pool==='lucro'?'lucro':'giro')+', registrado.'):'Marcação de pagamento desfeita.', r.paid?'ok':'warn');renderFinancial();}catch(e){toast(e.message)}}
+    toast(r.paid?('✓ paga em '+m+' — saiu do '+(pool==='lucro'?'LUCRO':'GIRO')+'.'):'Marcação de pagamento desfeita.', r.paid?'ok':'warn');renderFinancial();}catch(e2){toast(e2.message)}}
 async function editFixedExpense(id){var e=(window.__fx||[]).find(function(x){return x.id===id});if(!e)return;
   var v=prompt('Valor novo de "'+e.name+'" em R$/mês. Deixe vazio para manter '+ (e.amount_cents/100).toFixed(2).replace('.',',') +'.','');if(v===null)return;
   var d=prompt('Dia de vencimento novo (1 a 31). Deixe vazio para manter o dia '+e.due_day+'.','');if(d===null)return;
