@@ -310,6 +310,8 @@ CREATE TABLE IF NOT EXISTS receivable_payments (
   reseller_id INTEGER NOT NULL REFERENCES resellers(id),
   kit_id INTEGER,
   amount_cents INTEGER NOT NULL,
+  -- dia em que o dinheiro realmente entrou (a CEO informa; created_at = clique no botão)
+  paid_at TEXT,
   created_by INTEGER REFERENCES users(id),
   notes TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))

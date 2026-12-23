@@ -150,7 +150,12 @@ function financialSummary(month) {
   const paidCol = cpCols.includes('paid_at') ? 'paid_at' : 'created_at';
   const paidWhere = expenseWhere ? expenseWhere.replace('created_at', paidCol) : '';
   const commissionPaid = db.prepare(`SELECT COALESCE(SUM(amount_cents),0) as total FROM commission_payments${paidWhere}`).get(...periodArgs);
-  const receivedFromResellers = db.prepare(`SELECT COALESCE(SUM(amount_cents),0) as total FROM receivable_payments${expenseWhere}`).get(...periodArgs);
+  // recebimento conta no mês em que o dinheiro entrou no Pix (paid_at), não no mês em que
+  // alguém apertou o botão (created_at)
+  const rpCols = db.prepare('PRAGMA table_info(receivable_payments)').all().map((c) => c.name);
+  const rpWhere = (expenseWhere && rpCols.includes('paid_at'))
+    ? expenseWhere.replace(/created_at/g, 'COALESCE(paid_at, created_at)') : expenseWhere;
+  const receivedFromResellers = db.prepare(`SELECT COALESCE(SUM(amount_cents),0) as total FROM receivable_payments${rpWhere}`).get(...periodArgs);
   const fixed = db.prepare('SELECT COALESCE(SUM(amount_cents),0) as total FROM fixed_expenses WHERE active=1').get();
   const fixedTotal = fixed.total || 0;
 
@@ -224,10 +229,22 @@ function recordCommissionPayment({ resellerId, kitId, amountCents, actorUser, no
   return db.prepare('SELECT * FROM commission_payments WHERE id = ?').get(info.lastInsertRowid);
 }
 
-function recordReceivablePayment({ resellerId, kitId, amountCents, actorUser, notes }) {
+function recordReceivablePayment({ resellerId, kitId, amountCents, actorUser, notes, paidAt }) {
   if (!amountCents || amountCents <= 0) throw new Error('Valor do recebimento deve ser positivo.');
-  const info = db.prepare('INSERT INTO receivable_payments (reseller_id, kit_id, amount_cents, created_by, notes) VALUES (?,?,?,?,?)')
-    .run(resellerId, kitId || null, amountCents, actorUser.id, notes || null);
+  // 📅 'no dia 22' é dado do mundo real, não do clique: a data digitada vira paid_at e é
+  // ela que decide em qual mês o recebimento conta. Meiodia evita que o fuso empurre o
+  // lançamento para o dia anterior.
+  const raw = String(paidAt || '').trim();
+  let paidStamp = null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) paidStamp = raw + ' 12:00:00';
+  else if (/^\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2})/.test(raw)) paidStamp = raw.replace('T', ' ');
+  else if (raw) throw new Error('Data inválida — use AAAA-MM-DD (ex.: 2026-12-22).');
+  const rpCols = db.prepare('PRAGMA table_info(receivable_payments)').all().map((c) => c.name);
+  const info = rpCols.includes('paid_at')
+    ? db.prepare('INSERT INTO receivable_payments (reseller_id, kit_id, amount_cents, created_by, notes, paid_at) VALUES (?,?,?,?,?,?)')
+        .run(resellerId, kitId || null, amountCents, actorUser.id, notes || null, paidStamp)
+    : db.prepare('INSERT INTO receivable_payments (reseller_id, kit_id, amount_cents, created_by, notes) VALUES (?,?,?,?,?)')
+        .run(resellerId, kitId || null, amountCents, actorUser.id, notes || null);
   logAudit({ actorUserId: actorUser.id, actorLabel: actorUser.role === 'ceo' ? 'CEO' : 'Renata', action: 'receivable.received', entityType: 'receivable_payment', entityId: info.lastInsertRowid, details: { reseller_id: resellerId, amount_cents: amountCents } });
   return db.prepare('SELECT * FROM receivable_payments WHERE id = ?').get(info.lastInsertRowid);
 }

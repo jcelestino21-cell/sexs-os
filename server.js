@@ -23,6 +23,10 @@ try { db.prepare('ALTER TABLE company_settings ADD COLUMN giro_opening_cents INT
 // DE ONDE saiu o dinheiro"
 // (o ALTER real acontece dentro da rota: db.js cria cash_ledger num bootstrap tardio)
 try { db.prepare("ALTER TABLE fixed_expense_payments ADD COLUMN pool TEXT NOT NULL DEFAULT 'giro'").run(); } catch (e) {}
+// 📅 data REAL do recebimento do acerto. A CEO viu o dinheiro entrar no dia 22 mas o
+// lançamento nascia com created_at = hoje: ia para o mês errado e sumia do bolso (caso
+// Maira R$212,20, 08/01). Idempotente; em banco novo a coluna já vem do schema.sql.
+try { db.prepare('ALTER TABLE receivable_payments ADD COLUMN paid_at TEXT').run(); } catch (e) {}
 const Router = require('./src/router');
 const auth = require('./src/auth');
 const { logAudit } = require('./src/audit');
@@ -1968,9 +1972,17 @@ router.get('/api/financial/cash-ledger', requireCapability('financial:read', (re
     try { cs = db.prepare('SELECT giro_opening_cents AS g, giro_anchor_at AS a FROM company_settings WHERE id = 1').get() || {}; }
     catch (e) { try { cs = db.prepare('SELECT giro_opening_cents AS g FROM company_settings WHERE id = 1').get() || {}; } catch (e2) {} }
     const opening = cs.g || 0;
-    const anch = cs.a || process.env.SEXSOS_GIRO_ANCHOR || '2026-12-23 00:00:00';
+    // 🗓️ A janela do bolso é o MÊS, não o dia do clique (CEO 08/01): os três acertos de
+    // dezembro são do dia 22 e a âncora de 23/12 deixava R$358,80 recebidos de fora,
+    // mostrando '−145' num mês em que o dinheiro entrou. Antes do mês da âncora continua
+    // tudo de fora (era exatamente isso que a âncora existia para impedir).
+    const anchRaw = cs.a || process.env.SEXSOS_GIRO_ANCHOR || '2026-12-23 00:00:00';
+    const anch = String(anchRaw).slice(0, 7) + '-01 00:00:00';
+    let rpCols = [];
+    try { rpCols = db.prepare('PRAGMA table_info(receivable_payments)').all().map((c) => c.name); } catch (e) {}
+    const rpDate = rpCols.indexOf('paid_at') >= 0 ? 'COALESCE(paid_at, created_at)' : 'created_at';
     const inLedger = db.prepare("SELECT COALESCE(SUM(amount_cents),0) t FROM cash_ledger WHERE direction = 'receber' AND status = 'pago' AND COALESCE(paid_at, created_at) >= ?").get(anch).t;
-    const received = db.prepare('SELECT COALESCE(SUM(amount_cents),0) t FROM receivable_payments WHERE created_at >= ?').get(anch).t;
+    const received = db.prepare('SELECT COALESCE(SUM(amount_cents),0) t FROM receivable_payments WHERE ' + rpDate + ' >= ?').get(anch).t;
     const outLedger = db.prepare("SELECT COALESCE(SUM(amount_cents),0) t FROM cash_ledger WHERE direction = 'pagar' AND status = 'pago' AND description NOT LIKE '💸%' AND source_pool = 'giro' AND COALESCE(paid_at, created_at) >= ?").get(anch).t;
     const outLucro  = db.prepare("SELECT COALESCE(SUM(amount_cents),0) t FROM cash_ledger WHERE direction = 'pagar' AND status = 'pago' AND description NOT LIKE '💸%' AND source_pool = 'lucro' AND COALESCE(paid_at, created_at) >= ?").get(anch).t;
     const saque     = db.prepare("SELECT COALESCE(SUM(amount_cents),0) t FROM cash_ledger WHERE direction = 'pagar' AND status = 'pago' AND description LIKE '💸%' AND COALESCE(paid_at, created_at) >= ?").get(anch).t;
@@ -1986,7 +1998,7 @@ router.get('/api/financial/cash-ledger', requireCapability('financial:read', (re
     const giro = {
       abertura_cents: opening, entradas_cents: money_in, saidas_cents: money_out,
       compras_meradoria_cents: merch, contas_pagas_cents: outLedger, fixas_pagas_cents: fixas, fixas_do_lucro_cents: fixasLucro, saques_cents: saque,
-      recebimentos_cents: received, outros_entradas_cents: inLedger,
+      recebimentos_cents: received, outros_entradas_cents: inLedger, fixas_do_giro_cents: fixasGiro,
       saldo_cents: opening + money_in - money_out,
       contas_do_lucro_cents: outLucro, anchor: anch, compras_historico_cents: merchHist,
     };
@@ -2227,7 +2239,7 @@ router.get('/api/financial/receivable-payments', requireCapability('financial:re
 router.post('/api/financial/receivable-payments', requireCapability('financial:write', async (req, res) => {
   const body = await readJsonBody(req);
   try {
-    const payment = financeService.recordReceivablePayment({ resellerId: Number(body.reseller_id), kitId: body.kit_id ? Number(body.kit_id) : null, amountCents: Math.round(Number(body.amount_cents)), actorUser: req.user, notes: body.notes });
+    const payment = financeService.recordReceivablePayment({ resellerId: Number(body.reseller_id), kitId: body.kit_id ? Number(body.kit_id) : null, amountCents: Math.round(Number(body.amount_cents)), actorUser: req.user, notes: body.notes, paidAt: body.paid_at || body.date || null });
     sendJson(res, 200, { payment });
   } catch (e) { sendJson(res, 400, { error: e.message }); }
 }));
