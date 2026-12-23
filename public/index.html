@@ -747,7 +747,7 @@ async function renderDashboard() {
     var aReceber = f.valor_a_receber_pendente_cents || 0;
     var cardsHtml = '<div class="dg">' +
       '<div class="dc accent"><div class="label">💎 Lucro Líquido</div><div class="value">'+fmt(f.lucro_liquido_cents)+'</div><div class="sub">após comissões, despesas e CMV</div></div>' +
-      '<div class="dc"><div class="label">⏳ Comissão a pagar</div><div class="value" style="color:'+(f.comissao_a_pagar_cents?'#f87171':'#4ade80')+'">'+fmt(f.comissao_a_pagar_cents)+'</div><div class="sub">pago até agora: '+fmt(f.comissao_paga_cents)+'</div></div>' +
+      '<div class="dc"><div class="label">🤝 Comissão retida por elas</div><div class="value" style="color:'+(f.comissao_a_pagar_cents?'#f87171':'#4ade80')+'">'+fmt(f.comissao_a_pagar_cents)+'</div><div class="sub">pago até agora: '+fmt(f.comissao_paga_cents)+'</div></div>' +
       '<div class="dc"><div class="label">💵 Acertos a receber</div><div class="value" style="color:'+(aReceber?'#f87171':'#4ade80')+'">'+fmt(aReceber)+'</div><div class="sub">'+(f.valor_recebido_cents ? 'recebido '+fmt(f.valor_recebido_cents) : 'nenhum recebimento lançado')+'</div></div>' +
       '<div class="dc"><div class="label">📦 Kits na rua</div><div class="value">'+kitsAbertos+'</div><div class="sub">'+naHistorico+' no histórico · '+(d.low_stock_products.length)+' produtos abaixo do mínimo</div></div>' +
       '<div class="dc"><div class="label">📊 Vendas Hoje</div><div class="value">'+d.today.sales_today_count+'</div><div class="sub">'+fmt(d.today.revenue_informed_today_cents)+'</div></div>' +
@@ -1425,7 +1425,7 @@ async function renderKits() {
       '<button class="btn-sm' + (S.kitsFilter==='ativos'?' ok':'') + '" onclick="S.kitsFilter=\'ativos\';renderKits()">Na rua (' + ativos.length + ')</button>' +
       '<button class="btn-sm' + (S.kitsFilter==='historico'?' ok':'') + '" onclick="S.kitsFilter=\'historico\';renderKits()">Histórico (' + historico.length + ')</button>' +
       '<button class="btn-sm' + (S.kitsFilter==='todos'?' ok':'') + '" onclick="S.kitsFilter=\'todos\';renderKits()">Todos (' + todos.length + ')</button>' +
-      '<span style="margin-left:auto;font-size:12px;color:var(--t3)">comissão a pagar <b style="color:'+(aPagar?'#f87171':'#4ade80')+'">' + fmt(aPagar) + '</b> · acertos a receber <b style="color:'+(aReceber?'#f87171':'#4ade80')+'">' + fmt(aReceber) + '</b></span>' +
+      '<span style="margin-left:auto;font-size:12px;color:var(--t3)">comissão retida <b style="color:'+(aPagar?'#f87171':'#4ade80')+'">' + fmt(aPagar) + '</b> · acertos a receber <b style="color:'+(aReceber?'#f87171':'#4ade80')+'">' + fmt(aReceber) + '</b></span>' +
       '</div>';
     var kitsHtml = '';
     if (lista.length) {
@@ -2378,7 +2378,8 @@ async function renderFinancial() {
         '<div style="max-width:520px">' +
           ln('Recebemos das vendas dos kits fechados', g.recebimentos_cents, 'var(--t1)', '+') +
           (g.outros_entradas_cents ? ln('Outras entradas no caixa', g.outros_entradas_cents, 'var(--t1)', '+') : '') +
-          ln('Comissões pagas às meninas', dCom, 'var(--dg)', '-') +
+          (g.comissao_retida_mes_cents ? ln('🤝 Comissão que ficou com elas (já descontada no acerto, não saiu do seu caixa)', g.comissao_retida_mes_cents, '#4ade80') : '') +
+          (dCom > 0 ? '<div style="font-size:11px;color:#c9a227;padding:2px 0">⚠ há ' + f(dCom) + ' lançado como comissão PAGA neste mês. Se isso foi Pix de verdade me avise, porque hoje o sistema trata comissão como dinheiro que nunca entrou no caixa.</div>' : '') +
           ln('Despesas do mês (contas pagas)', dDesp, 'var(--dg)', '-') +
           (dSaq ? ln('Meu saque (vai pro bolso, não é despesa)', dSaq, 'var(--dg)', '-') : '') +
           (g.despesas_a_marcar_cents ? '<div style="font-size:11px;color:#c9a227;padding:4px 0">🧾 há ' + g.despesas_a_marcar_n + ' conta(s) deste mês ainda sem o ✓ de paga — somam ' + f(g.despesas_a_marcar_cents) + ' e não entraram na conta acima.</div>' : '') +
@@ -2487,9 +2488,9 @@ async function renderFinancial() {
 
     var comissaoHtml = '<div class="panel" style="margin-bottom:16px"><div class="st" style="margin-top:0">👩‍💼 Comissões</div>' +
       '<table style="width:100%"><tr><th>Status</th><th style="text-align:right">Valor</th></tr>' +
-      '<tr><td>Gerada (kits fechados)</td><td style="text-align:right">' + f(comissaoGerada) + '</td></tr>' +
-      '<tr><td>Paga</td><td style="text-align:right">' + f(comissaoPaga) + '</td></tr>' +
-      '<tr style="font-weight:700"><td>A pagar</td><td style="text-align:right;color:var(--ac)">' + f(comissaoAPagar) + '</td></tr>' +
+      '<tr><td>Retida por elas nos kits fechados</td><td style="text-align:right">' + f(comissaoGerada) + ' <span style="color:var(--t3);font-size:11px">(já saiu antes de chegar em você)</span></td></tr>' +
+      '<tr><td>Paga por fora (via painel)</td><td style="text-align:right">' + f(comissaoPaga) + '</td></tr>' +
+      '<tr style="font-weight:700"><td>Diferença</td><td style="text-align:right;color:var(--ac)">' + f(comissaoAPagar) + '</td></tr>' +
       '<tr><td style="color:var(--t3)">Prevista (vendas informadas)</td><td style="text-align:right;color:#ffa500">' + f(prevComissao) + '</td></tr>' +
       '</table></div>';
 

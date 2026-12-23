@@ -110,3 +110,24 @@ test('despesa fixa é do mês em que foi marcada paga (dezembro pago, janeiro co
   const row = (lista.expenses || []).find((x) => x.id === FIXA_ID);
   assert.equal(row.paid, false, 'na lista de janeiro ela aparece aberta de novo');
 });
+test('🤝 comissão NÃO abate o bolso: ela já ficou com a menina antes de chegar (CEO 08/01)', async () => {
+  const antes = await giro('2027-01');
+  const cols = db.prepare('PRAGMA table_info(commission_payments)').all().map((c) => c.name);
+  const dataCol = cols.includes('paid_at') ? 'paid_at' : 'created_at';
+  const args = cols.includes('paid_at')
+    ? db.prepare('INSERT INTO commission_payments (reseller_id, kit_id, amount_cents, ' + dataCol + ', notes) VALUES (?,?,?,?,?)')
+        .run(rid, kid, 9000, '2027-01-12 10:00:00', 'comissão segurada por elas')
+    : db.prepare('INSERT INTO commission_payments (reseller_id, kit_id, amount_cents, ' + dataCol + ', notes) VALUES (?,?,?,?,?)')
+        .run(rid, kid, 9000, '2027-01-12 10:00:00', 'comissão segurada por elas');
+  assert.ok(args.changes === 1, 'lançamento de comissão registrado (colunas: ' + cols.join(',') + ')');
+  const depois = await giro('2027-01');
+  assert.equal(depois.comissoes_pagas_cents - antes.comissoes_pagas_cents, 9000, 'aparece no payload como informação');
+  assert.equal(depois.sobrou_caixa_mes_cents, antes.sobrou_caixa_mes_cents, 'NÃO abate a sobra do mês');
+  assert.equal(depois.bolso_giro_cents, antes.bolso_giro_cents, 'NÃO abate o bolso do giro');
+  assert.equal(depois.bolso_lucro_cents, antes.bolso_lucro_cents, 'NÃO abate o bolso do lucro');
+  assert.ok(depois.comissao_retida_mes_cents >= 0, 'traz a comissão retida do mês (kits que fecharam)');
+  // e o mês anterior ao controle continua sem herdar saldo de dezembro
+  // ⟲ herdado em fevereiro = soma das sobras controladas (dez −20 + jan +30 = +10)
+  const dez = await giro('2026-12');
+  assert.equal((await giro('2027-02')).trazido_giro_cents, dez.sobrou_caixa_mes_cents + depois.sobrou_caixa_mes_cents, 'herança vem das sobras dos meses, nunca das comissões');
+});
