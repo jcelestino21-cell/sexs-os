@@ -11,6 +11,7 @@
  */
 process.env.SEXSOS_DB_PATH = ':memory:';
 process.env.PORT = 0;
+process.env.SEXSOS_GIRO_ANCHOR = '2000-01-01 00:00:00'; // no teste nada é 'pré-história'
 
 const test = require('node:test');
 const assert = require('node:assert/strict');

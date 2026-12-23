@@ -1872,6 +1872,7 @@ router.post('/api/financial/receivable-payments/:id/delete', requireCapability('
 router.get('/api/financial/cash-ledger', requireCapability('financial:read', (req, res) => {
   try {
     try { db.prepare("ALTER TABLE cash_ledger ADD COLUMN source_pool TEXT NOT NULL DEFAULT 'giro'").run(); } catch (e) {}
+    try { db.prepare('ALTER TABLE company_settings ADD COLUMN giro_anchor_at TEXT').run(); } catch (e) {}
     const url = new URL(req.url, 'http://local');
     let m = String(url.searchParams.get('month') || '').trim();
     if (!/^\d{4}-\d{2}$/.test(m)) m = new Date().toISOString().slice(0, 7);
@@ -1904,15 +1905,24 @@ router.get('/api/financial/cash-ledger', requireCapability('financial:read', (re
     //   + cofre inicial + recebimentos de acertos + 'receber' baixados no caderno
     //   − compras de mercadoria (totais dos lotes, desde sempre) − 'pagar' baixados (inclusive saque)
     // Nunca usa valor calculado/previsto — só caixa real. Lucro fica em OUTRO cartão.
-    const opening = (db.prepare('SELECT giro_opening_cents AS g FROM company_settings WHERE id = 1').get() || {}).g || 0;
-    const inLedger = db.prepare("SELECT COALESCE(SUM(amount_cents),0) t FROM cash_ledger WHERE direction = 'receber' AND status = 'pago'").get().t;
-    const received = db.prepare('SELECT COALESCE(SUM(amount_cents),0) t FROM receivable_payments').get().t;
-    const outLedger = db.prepare("SELECT COALESCE(SUM(amount_cents),0) t FROM cash_ledger WHERE direction = 'pagar' AND status = 'pago' AND description NOT LIKE '💸%' AND source_pool = 'giro'").get().t;
-    const outLucro  = db.prepare("SELECT COALESCE(SUM(amount_cents),0) t FROM cash_ledger WHERE direction = 'pagar' AND status = 'pago' AND description NOT LIKE '💸%' AND source_pool = 'lucro'").get().t;
-    const saque     = db.prepare("SELECT COALESCE(SUM(amount_cents),0) t FROM cash_ledger WHERE direction = 'pagar' AND status = 'pago' AND description LIKE '💸%'").get().t;
-    const merch     = db.prepare('SELECT COALESCE(SUM(quantity_purchased * unit_cost_cents),0) t FROM stock_lots').get().t;
+    // 🕐 âncora: o bolso do giro só conta dinheiro que SE MOVEU DEPOIS que a CEO começou a
+    // alimentar o sistema. Compras/acertos anteriores já viraram o 'giro parado' (estoque)
+    // — contar a despesa deles sem contar o dinheiro com que foram pagos criava um negativo
+    // que não existia (o '−2000 e pouco' que a CEO viu em 08/01).
+    let cs = {};
+    try { cs = db.prepare('SELECT giro_opening_cents AS g, giro_anchor_at AS a FROM company_settings WHERE id = 1').get() || {}; }
+    catch (e) { try { cs = db.prepare('SELECT giro_opening_cents AS g FROM company_settings WHERE id = 1').get() || {}; } catch (e2) {} }
+    const opening = cs.g || 0;
+    const anch = cs.a || process.env.SEXSOS_GIRO_ANCHOR || '2026-12-24 00:00:00';
+    const inLedger = db.prepare("SELECT COALESCE(SUM(amount_cents),0) t FROM cash_ledger WHERE direction = 'receber' AND status = 'pago' AND COALESCE(paid_at, created_at) >= ?").get(anch).t;
+    const received = db.prepare('SELECT COALESCE(SUM(amount_cents),0) t FROM receivable_payments WHERE created_at >= ?').get(anch).t;
+    const outLedger = db.prepare("SELECT COALESCE(SUM(amount_cents),0) t FROM cash_ledger WHERE direction = 'pagar' AND status = 'pago' AND description NOT LIKE '💸%' AND source_pool = 'giro' AND COALESCE(paid_at, created_at) >= ?").get(anch).t;
+    const outLucro  = db.prepare("SELECT COALESCE(SUM(amount_cents),0) t FROM cash_ledger WHERE direction = 'pagar' AND status = 'pago' AND description NOT LIKE '💸%' AND source_pool = 'lucro' AND COALESCE(paid_at, created_at) >= ?").get(anch).t;
+    const saque     = db.prepare("SELECT COALESCE(SUM(amount_cents),0) t FROM cash_ledger WHERE direction = 'pagar' AND status = 'pago' AND description LIKE '💸%' AND COALESCE(paid_at, created_at) >= ?").get(anch).t;
+    const merch     = db.prepare('SELECT COALESCE(SUM(quantity_purchased * unit_cost_cents),0) t FROM stock_lots WHERE created_at >= ?').get(anch).t;
+    const merchHist = db.prepare('SELECT COALESCE(SUM(quantity_purchased * unit_cost_cents),0) t FROM stock_lots').get().t;
     // fixas pagas pelo "✓ paguei" da lista (uma marca por mês; desfazer some com a marca)
-    const fixas     = db.prepare('SELECT COALESCE(SUM(e.amount_cents),0) t FROM fixed_expense_payments p JOIN fixed_expenses e ON e.id = p.fixed_expense_id').get().t;
+    const fixas     = db.prepare('SELECT COALESCE(SUM(e.amount_cents),0) t FROM fixed_expense_payments p JOIN fixed_expenses e ON e.id = p.fixed_expense_id WHERE p.month >= substr(?, 1, 7)').get(anch).t;   // fixas têm mês (YYYY-MM), não timestamp
     const money_in  = inLedger + received;
     const money_out = outLedger + outLucro + saque + merch + fixas;
     const giro = {
@@ -1920,7 +1930,7 @@ router.get('/api/financial/cash-ledger', requireCapability('financial:read', (re
       compras_meradoria_cents: merch, contas_pagas_cents: outLedger, fixas_pagas_cents: fixas, saques_cents: saque,
       recebimentos_cents: received, outros_entradas_cents: inLedger,
       saldo_cents: opening + money_in - money_out,
-      contas_do_lucro_cents: outLucro,
+      contas_do_lucro_cents: outLucro, anchor: anch, compras_historico_cents: merchHist,
     };
     // 🎒 DOIS BOLSOS (visão da CEO 08/01): GIRO = dinheiro da empresa que tem que voltar
     // em produto; LUCRO = o que é dela. Cada saída declara de onde saiu. Compra de
@@ -2015,6 +2025,7 @@ router.post('/api/financial/cash-ledger/:id/delete', requireCapability('financia
 // Define (ou corrige) o dinheiro que já estava guardado da empresa ANTES do sistema.
 router.post('/api/financial/cash-ledger/opening', requireCapability('financial:write', async (req, res) => {
   try {
+    try { db.prepare('ALTER TABLE company_settings ADD COLUMN giro_anchor_at TEXT').run(); } catch (e) {}
     const b = await readJsonBody(req);
     if (b.amount_cents === undefined || b.amount_cents === null || String(b.amount_cents).trim() === '') return sendJson(res, 400, { error: 'informe o valor (use 0 para zerar a abertura)' });
     const cents = Math.round(Number(b.amount_cents));
