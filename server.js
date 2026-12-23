@@ -888,6 +888,11 @@ router.put('/api/resellers/:id', requireCapability('resellers:write', async (req
     const values = [];
     
     if (status) { updates.push('status = ?'); values.push(status); }
+    if (body.name !== undefined) {
+      const nm = String(body.name || '').trim();
+      if (!nm) throw new Error('O nome não pode ficar em branco.');
+      updates.push('name = ?'); values.push(nm.slice(0, 60));
+    }
     if (phone !== undefined) { updates.push('phone = ?'); values.push(phone); }
     if (address !== undefined) { updates.push('address = ?'); values.push(address); }
     if (commission_pct !== undefined) { updates.push('commission_pct = ?'); values.push(commission_pct); }
@@ -1818,7 +1823,7 @@ router.get('/api/admin/cycle-forecast', requireAuth((req, res) => {
         giro_informado_cents: giroI, giro_confirmado_cents: giroC,
         // 👉 kit aberto depois do fechamento 'mora' no mês seguinte (entrega + 30 dias):
         // kit entregue em 20/12 fecha ~20/01 e conta como faturamento de JANEIRO (CEO 08/01)
-        fechar_em: (function(){ var ref = k.delivered_at || k.created_at; if (!ref) return null; var d = new Date(String(ref).replace(' ', 'T') + 'Z'); d.setDate(d.getDate() + 30); return d.toISOString().slice(0, 7); })(),
+        fechar_em: fecharEmMes(k.delivered_at || k.created_at),
         due_confirmed_cents: dueC, due_forecast_cents: dueAll,
         lucro_forecast_cents: dueAll - giroI - giroC,
         paid_cents: paid, pending_confirmed_cents: Math.max(0, dueC - paid) };
@@ -3111,6 +3116,14 @@ router.post('/api/admin/merge-kits', requireAuth(async (req,res) => {
 // Muda o reseller_id do kit (e mantém os itens entregues/disponíveis com a nova
 // revendedora). NÃO mexe em estoque físico, pois os itens continuam com a mesma
 // quantidade em consignado — só muda quem é o responsável.
+/** 📆 Em que mês o kit fecha: entrega + 30 dias (a mesma régua da tabela do ciclo). */
+function fecharEmMes(ref) {
+  if (!ref) return null;
+  const d = new Date(String(ref).replace(' ', 'T') + 'Z');
+  d.setDate(d.getDate() + 30);
+  return d.toISOString().slice(0, 7);
+}
+
 router.post('/api/admin/transfer-kit', requireAuth(async (req, res) => {
   try {
     const body = await readJsonBody(req);
@@ -4886,6 +4899,98 @@ router.post('/api/kits/:id/add-item', requireAuth(async (req, res, params) => {
   } catch (e) {
     sendJson(res, 400, { error: e.message });
   }
+}, { roles: ['ceo'] }));
+
+// ─────────────────────────────────────────────────────────────────────────────────────
+// 👥 PERFIL DAS MENINAS (aba nova da CEO — pedido de 23/12): "preciso entrar no perfil delas
+// como administradora e transferir o produto de uma pra outra, porque elas trocam produto
+// entre si". Mostra o que cada uma tem na mão (kit aberto, produto a produto), o que já
+// vendeu, o que ainda deve de acerto, e faz a troca de unidade entre duas meninas.
+// ─────────────────────────────────────────────────────────────────────────────────────
+const OPEN_KIT = ['entregue', 'aguardando_fechamento'];
+
+function resellerOpenKit(resellerId) {
+  return db.prepare(`SELECT * FROM kits WHERE reseller_id = ? AND status IN ('entregue','aguardando_fechamento') ORDER BY id DESC`).get(resellerId) || null;
+}
+function kitStockSummary(kitId) {
+  const r = db.prepare(`SELECT COALESCE(SUM(quantity_available),0) un,
+      COALESCE(SUM(quantity_available * unit_sale_price_cents),0) value_cents,
+      COALESCE(SUM(quantity_confirmed_sold * unit_sale_price_cents),0) sold_cents,
+      COALESCE(SUM(quantity_confirmed_sold),0) sold_un,
+      COALESCE(SUM(quantity_pending_closure),0) pending_un,
+      COALESCE(SUM(quantity_returned),0) returned_un,
+      COALESCE(SUM(quantity_kept_by_reseller),0) kept_un,
+      COALESCE(SUM(quantity_delivered),0) delivered_un
+    FROM kit_items WHERE kit_id = ?`).get(kitId);
+  return r || { un: 0, value_cents: 0, sold_cents: 0, sold_un: 0, pending_un: 0, returned_un: 0, kept_un: 0, delivered_un: 0 };
+}
+function kitSettlement(kitId) {
+  const c = db.prepare('SELECT * FROM kit_closures WHERE kit_id = ?').get(kitId);
+  if (!c) return null;
+  const paid = db.prepare('SELECT COALESCE(SUM(amount_cents),0) t FROM receivable_payments WHERE kit_id = ?').get(kitId).t;
+  return { closure_id: c.id, closed_at: c.created_at, revenue_cents: c.total_sold_confirmed_cents, commission_cents: c.total_commission_cents,
+    due_cents: c.total_due_to_sexs_cents, cogs_cents: c.cost_of_goods_sold_cents, gross_profit_cents: c.gross_profit_cents,
+    paid_cents: paid, open_cents: Math.max(0, c.total_due_to_sexs_cents - paid) };
+}
+
+router.get('/api/admin/reseller-profiles', requireAuth((req, res) => {
+  try {
+    const girls = db.prepare('SELECT id, name, status, phone, commission_pct, bairro, created_at FROM resellers ORDER BY (status <> \'ativa\'), name').all();
+    const lastSale = db.prepare(`SELECT k.reseller_id rid, MAX(ks.created_at) at FROM kit_sales ks JOIN kit_items ki ON ki.id = ks.kit_item_id JOIN kits k ON k.id = ki.kit_id GROUP BY k.reseller_id`).all();
+    const when = {}; lastSale.forEach((r) => { when[r.rid] = r.at; });
+    const profiles = girls.map((g) => {
+      const kit = resellerOpenKit(g.id);
+      const st = kit ? kitStockSummary(kit.id) : null;
+      const nClosed = db.prepare('SELECT COUNT(*) n FROM kit_closures kc JOIN kits k ON k.id = kc.kit_id WHERE k.reseller_id = ?').get(g.id).n;
+      const openDue = db.prepare(`SELECT COALESCE(SUM(kc.total_due_to_sexs_cents),0) d,
+            COALESCE(SUM((SELECT COALESCE(SUM(rp.amount_cents),0) FROM receivable_payments rp WHERE rp.kit_id = kc.kit_id)),0) p
+          FROM kit_closures kc JOIN kits k ON k.id = kc.kit_id WHERE k.reseller_id = ?`).get(g.id);
+      return { reseller_id: g.id, name: g.name, status: g.status, phone: g.phone, commission_pct: g.commission_pct,
+        bairro: g.bairro, since: g.created_at, last_sale_at: when[g.id] || null, closures: nClosed,
+        due_total_cents: openDue.d, paid_total_cents: openDue.p, due_open_cents: Math.max(0, openDue.d - openDue.p),
+        kit_id: kit ? kit.id : null, kit_status: kit ? kit.status : null, kit_delivered_at: kit ? kit.delivered_at : null,
+        kit_fecha_em: kit ? fecharEmMes(kit.delivered_at || kit.created_at) : null,
+        units_in_hand: st ? st.un : 0, value_in_hand_cents: st ? st.value_cents : 0, sold_in_kit_cents: st ? st.sold_cents : 0 };
+    });
+    sendJson(res, 200, { profiles, today: new Date().toISOString().slice(0, 10) });
+  } catch (e) { sendJson(res, 400, { error: e.message }); }
+}, { roles: ['ceo'] }));
+
+router.get('/api/admin/reseller-profile/:id', requireAuth((req, res, params) => {
+  try {
+    const g = db.prepare('SELECT * FROM resellers WHERE id = ?').get(Number(params.id));
+    if (!g) return sendJson(res, 404, { error: 'Menina não encontrada.' });
+    const portal = db.prepare("SELECT username FROM users WHERE reseller_id = ? AND role = 'revendedora' ORDER BY id DESC").get(g.id) || null;
+    const kits = db.prepare('SELECT id, cycle_number, status, created_at, delivered_at, closed_at FROM kits WHERE reseller_id = ? ORDER BY id DESC').all(g.id);
+    const open = resellerOpenKit(g.id);
+    const items = open ? db.prepare(`SELECT ki.id, ki.product_id, p.name product_name, ki.unit_sale_price_cents,
+          ki.quantity_delivered, ki.quantity_available, ki.quantity_confirmed_sold, ki.quantity_pending_closure,
+          ki.quantity_returned, ki.quantity_kept_by_reseller, ki.quantity_damaged, ki.quantity_lost
+        FROM kit_items ki JOIN products p ON p.id = ki.product_id WHERE ki.kit_id = ? ORDER BY p.name`).all(open.id) : [];
+    const history = db.prepare(`SELECT k.id kit_id, k.cycle_number, kc.created_at closed_at, kc.total_sold_confirmed_cents,
+        kc.total_commission_cents, kc.total_due_to_sexs_cents, kc.cost_of_goods_sold_cents, kc.gross_profit_cents,
+        (SELECT COALESCE(SUM(amount_cents),0) FROM receivable_payments rp WHERE rp.kit_id = k.id) paid_cents
+      FROM kit_closures kc JOIN kits k ON k.id = kc.kit_id WHERE k.reseller_id = ? ORDER BY kc.id DESC`).all(g.id)
+      .map((h) => ({ ...h, open_cents: Math.max(0, h.total_due_to_sexs_cents - h.paid_cents) }));
+    sendJson(res, 200, {
+      reseller: g, portal_username: portal ? portal.username : null,
+      kits: kits.map((k) => ({ ...k, fecha_em: fecharEmMes(k.delivered_at || k.created_at), stock: kitStockSummary(k.id) })),
+      open_kit: open ? { id: open.id, cycle_number: open.cycle_number, status: open.status, delivered_at: open.delivered_at, fecha_em: fecharEmMes(open.delivered_at || open.created_at), summary: kitStockSummary(open.id) } : null,
+      items, history, settlement: open ? kitSettlement(open.id) : null,
+      // as outras meninas que PODEM receber produto (kit aberto, sem fechamento)
+      candidates: db.prepare(`SELECT k.id kit_id, k.reseller_id, r.name, k.status FROM kits k JOIN resellers r ON r.id = k.reseller_id
+        WHERE k.status IN ('entregue','aguardando_fechamento') AND NOT EXISTS (SELECT 1 FROM kit_closures kc WHERE kc.kit_id = k.id) ORDER BY r.name`).all(),
+    });
+  } catch (e) { sendJson(res, 400, { error: e.message }); }
+}, { roles: ['ceo'] }));
+
+router.post('/api/admin/transfer-item', requireAuth(async (req, res) => {
+  try {
+    const b = await readJsonBody(req);
+    const out = kitService.transferItemBetweenKits({ fromKitId: b.from_kit_id, toKitId: b.to_kit_id, productId: b.product_id,
+      quantity: b.quantity, note: b.note, actorUser: req.user });
+    sendJson(res, 200, { ok: true, message: `${out.moved}x ${out.product_name}: ${out.from_reseller} → ${out.to_reseller}`, transfer: out });
+  } catch (e) { sendJson(res, 400, { error: e.message }); }
 }, { roles: ['ceo'] }));
 
 // Buscar pedidos de uma revendedora específica

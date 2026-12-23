@@ -725,6 +725,102 @@ function addDeliveredItem({ kitId, productId, quantity, actorUser, note }) {
   }
 }
 
+/**
+ * 🔄 TROCA DE PRODUTO ENTRE MENINAS (CEO 23/12): "às vezes elas me avisam que trocaram
+ * produto entre elas, então preciso entrar no perfil delas e transferir de uma pra outra".
+ *
+ * Regras que a própria CEO escolheu para esta operação:
+ *  - só entre kits ABERTOS (entregue / aguardando_fechamento) — kit já fechado não encosta;
+ *  - só unidade que ainda está NA MÃO dela (quantity_available): venda já lançada fica onde
+ *    está, senão o fechamento para de bater com o lançamento;
+ *  - a peça NÃO volta para a estante — sai do kit de uma e entra no da outra — então nenhum
+ *    `stock_movements` é escrito aqui (o saldo físico da empresa não muda);
+ *  - no destino vale o preço que a menina de destino pratica naquele produto (a linha que ela
+ *    já tem, senão o preço ideal do catálogo), porque a comissão e o fechamento dela saem daí;
+ *  - a conferência salva dos dois itens cai: com a contagem mudada, o que foi conferido antes
+ *    não vale mais (mesma regra do acréscimo em kit entregue).
+ */
+function transferItemBetweenKits({ fromKitId, toKitId, productId, quantity, note, actorUser }) {
+  const qty = Math.trunc(Number(quantity));
+  if (!qty || qty <= 0) throw new Error('Quantidade inválida.');
+  const from = Number(fromKitId), to = Number(toKitId);
+  if (!from || !to) throw new Error('Escolha o kit de origem e o kit de destino.');
+  if (from === to) throw new Error('Origem e destino são o mesmo kit.');
+
+  const src = getKit(from), dst = getKit(to);
+  if (!src) throw new Error('Kit de origem não encontrado.');
+  if (!dst) throw new Error('Kit de destino não encontrado.');
+  if (src.reseller_id === dst.reseller_id) {
+    throw new Error(`Os dois kits são da ${((src.reseller && src.reseller.name) || 'mesma menina')} — não tem para quem transferir.`);
+  }
+  const OPEN = ['entregue', 'aguardando_fechamento'];
+  const nome = (k) => (k.reseller && k.reseller.name) || ('menina do kit #' + k.id);
+  const fechadoEm = (kitId) => (db.prepare('SELECT created_at FROM kit_closures WHERE kit_id = ?').get(kitId) || {}).created_at;
+  if (!OPEN.includes(src.status)) {
+    throw new Error(`O kit #${src.id} da ${nome(src)} está "${src.status}" — troca só entre kits abertos.`);
+  }
+  if (!OPEN.includes(dst.status)) {
+    const when = fechadoEm(to);
+    throw new Error(`O kit #${dst.id} da ${nome(dst)} ${when ? 'já foi fechado em ' + String(when).slice(0, 10) : 'está "' + dst.status + '"'} — não dá para receber produto num ciclo encerrado.`);
+  }
+
+  const product = db.prepare('SELECT * FROM products WHERE id = ?').get(Number(productId));
+  if (!product) throw new Error('Produto não encontrado.');
+  const srcLine = db.prepare('SELECT * FROM kit_items WHERE kit_id = ? AND product_id = ?').get(from, product.id);
+  if (!srcLine) throw new Error(`${nome(src)} não tem "${product.name}" no kit #${from}.`);
+  if (srcLine.quantity_available < qty) {
+    throw new Error(`Dá para mover no máximo ${srcLine.quantity_available} unidade(s) de "${product.name}" — as outras já foram vendidas, devolvidas ou ficaram com ela.`);
+  }
+  const dstLine = db.prepare('SELECT * FROM kit_items WHERE kit_id = ? AND product_id = ?').get(to, product.id);
+  const priceCents = dstLine ? dstLine.unit_sale_price_cents : (product.ideal_price_cents || product.min_price_cents || 0);
+  if (!priceCents) throw new Error(`"${product.name}" ainda não tem preço de venda definido — ajuste na aba de preços antes de transferir.`);
+
+  const reason = `Troca entre revendedoras (kit #${from} → #${to})` + (note ? ` — ${String(note).trim().slice(0, 140)}` : '');
+  db.exec('BEGIN');
+  try {
+    db.prepare(`UPDATE kit_items SET quantity_suggested = quantity_suggested - ?, quantity_delivered = quantity_delivered - ?,
+        quantity_available = quantity_available - ? WHERE id = ?`).run(qty, qty, qty, srcLine.id);
+    const srcAfter = db.prepare('SELECT * FROM kit_items WHERE id = ?').get(srcLine.id);
+    const zerada = ['quantity_suggested', 'quantity_delivered', 'quantity_available', 'quantity_pending_closure',
+      'quantity_confirmed_sold', 'quantity_returned', 'quantity_kept_by_reseller', 'quantity_damaged', 'quantity_lost']
+      .every((c) => (srcAfter[c] || 0) === 0);
+    if (zerada) db.prepare('DELETE FROM kit_items WHERE id = ?').run(srcLine.id);
+
+    let dstItemId;
+    if (dstLine) {
+      db.prepare(`UPDATE kit_items SET quantity_suggested = quantity_suggested + ?, quantity_delivered = quantity_delivered + ?,
+          quantity_available = quantity_available + ? WHERE id = ?`).run(qty, qty, qty, dstLine.id);
+      dstItemId = dstLine.id;
+    } else {
+      dstItemId = db.prepare(`INSERT INTO kit_items (kit_id, product_id, quantity_suggested, unit_sale_price_cents,
+          quantity_delivered, quantity_available) VALUES (?,?,?,?,?,?)`).run(to, product.id, qty, priceCents, qty, qty).lastInsertRowid;
+    }
+    db.prepare('DELETE FROM kit_item_reconciliations WHERE kit_item_id IN (?, ?)').run(srcLine.id, dstItemId);
+
+    logAudit({
+      actorUserId: actorUser.id, actorLabel: actorUser.role === 'ceo' ? 'CEO' : (actorUser.name || 'Usuário'),
+      action: 'kit.item_transferred', entityType: 'kit', entityId: from,
+      details: { product_id: product.id, product: product.name, quantity: qty,
+        from_kit_id: from, from_reseller: nome(src), from_item_id: srcLine.id,
+        to_kit_id: to, to_reseller: nome(dst), to_item_id: dstItemId, to_price_cents: priceCents,
+        estoque_fisico_alterado: false, note: note || null },
+    });
+    notificationService.notify({ recipientRole: 'ceo', type: 'kit.item_transferred', entityType: 'kit', entityId: to,
+      message: `🔄 ${qty}x ${product.name} saiu do kit #${from} (${nome(src)}) e foi para o kit #${to} (${nome(dst)}). Estoque físico da empresa não mudou.` });
+
+    db.exec('COMMIT');
+    const movedItem = db.prepare('SELECT * FROM kit_items WHERE id = ?').get(dstItemId);
+    return {
+      moved: qty, product_name: product.name, from_reseller: nome(src), to_reseller: nome(dst),
+      from_kit_id: from, to_kit_id: to, item: movedItem, motivo: reason,
+      origem_sobra: (db.prepare('SELECT * FROM kit_items WHERE id = ?').get(srcLine.id) || { quantity_available: 0 }).quantity_available,
+    };
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
+}
+
 const fmtCents = (c) => 'R$ ' + ((c || 0) / 100).toFixed(2);
 
 /** Acerto retroativo de atribuição: a unidade saiu do depósito no kit errado e o item
@@ -1082,7 +1178,7 @@ function forceDeleteKit(kitId, actor) {
 
 module.exports = {
   getKit, listKits, suggestKit, ensureStockReservation, companyAvailableBalance, approveKit, rejectKit, cancelApprovedKit, startPreparation, confirmDelivery,
-  informSale, decideSale, reverseSale, addDeliveredItem, reassignKitItemUnits, reattributeItemToClosedKit, requestClosure, reopenClosure, approveClosure, pendingSalesForReview,
+  informSale, decideSale, reverseSale, addDeliveredItem, transferItemBetweenKits, reassignKitItemUnits, reattributeItemToClosedKit, requestClosure, reopenClosure, approveClosure, pendingSalesForReview,
   getReconciliationDraft, saveReconciliationItem, forceDeleteKit,
   rankingFull, rankingForReseller,
 };

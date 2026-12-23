@@ -331,6 +331,7 @@ async function renderApp() {
     var tabs = [];
     if (S.user.role === 'ceo') tabs.push({k:'central',l:'🛍️ Minha Vitrine'});
     if (can('resellers:read')) tabs.push({k:'resellers',l:'👥 Revendedoras'});
+    if (S.user.role === 'ceo') tabs.push({k:'girls',l:'🧑\u200d🤝\u200d🧑 Perfil & Trocas'});
     if (S.user.director_key === 'mentor_analise') tabs.push({k:'mentor-portals',l:'🧾 Portais das Revendedoras'});
     if (S.user.role === 'ceo') tabs.push({k:'orders',l:'📋 Pedidos'});
     if (can('kits:read')) tabs.push({k:'kits',l:'📦 Kits'});
@@ -392,6 +393,7 @@ function switchTab(tab) {
   var r = {
     dashboard:renderDashboard,
     resellers:renderResellers,
+    girls:renderGirls,
     orders:renderOrders,
     kits:renderKits,
     kitmontar:renderKitBuilder,
@@ -2216,6 +2218,234 @@ async function addItemToKit(kitId) {
   } catch(e) {
     toast('Erro: ' + e.message);
   }
+}
+
+// ===================== 👥 PERFIL DAS MENINAS (aba da CEO) =====================
+// Pedido de 23/12: "preciso entrar no perfil delas como administradora e transferir o
+// produto de uma pra outra, porque às vezes elas trocam produto entre si e me avisam
+// depois". A tela responde três coisas: o que cada menina tem NA MÃO hoje, o que ela já
+// vendeu/o que ela deve, e a troca de unidade entre duas meninas (só kit aberto, só o que
+// não foi vendido — o estoque físico da empresa não muda porque a peça não volta pra estante).
+var GIRLS = { sel: null, list: [], data: null, busy: false };
+
+async function renderGirls() {
+  var v = $('#v-girls'); if (!v) return;
+  v.innerHTML = '<div class="panel"><div class="empty">Carregando o que cada menina tem na mão...</div></div>';
+  try {
+    var d = await api('/api/admin/reseller-profiles');
+    GIRLS.list = d.profiles || [];
+    if (GIRLS.sel) { await loadGirlProfile(GIRLS.sel); } else { drawGirls(); }
+  } catch (e) { v.innerHTML = '<div class="panel"><div class="empty">' + esc(e.message) + '</div></div>'; }
+}
+
+async function loadGirlProfile(id) {
+  GIRLS.busy = true; drawGirls();
+  try {
+    GIRLS.data = await api('/api/admin/reseller-profile/' + id);
+    GIRLS.sel = Number(id);
+  } catch (e) {
+    GIRLS.data = { error: e.message };
+  }
+  GIRLS.busy = false; drawGirls();
+}
+
+async function pickGirl(id) { GIRLS.sel = Number(id); GIRLS.data = null; await loadGirlProfile(id); }
+
+function girlHeadHtml() {
+  var n = GIRLS.list.length, comKit = GIRLS.list.filter(function(p){ return p.kit_id; }).length;
+  var unidades = GIRLS.list.reduce(function(a,p){ return a + (p.units_in_hand||0); }, 0);
+  var valor = GIRLS.list.reduce(function(a,p){ return a + (p.value_in_hand_cents||0); }, 0);
+  var devendo = GIRLS.list.reduce(function(a,p){ return a + (p.due_open_cents||0); }, 0);
+  return '<div class="panel" style="margin-bottom:16px"><b>🧑‍🤝‍🧑 Perfil das meninas</b> ' +
+    '<span style="font-size:12px;color:var(--t3)"> · clique na menina pra ver tudo que ela tem na mão e trocar produto com outra</span>' +
+    '<div style="font-size:12px;color:var(--t2);margin-top:8px">' + n + ' menina(s) · ' + comKit + ' com kit na rua · ' +
+    '<b>' + unidades + '</b> produtos em mãos somando ' + fmt(valor) +
+    (devendo > 0 ? ' · <span style="color:#ffa500">' + fmt(devendo) + ' de acerto ainda por receber</span>' : ' · acerto das duas zerado ✓') +
+    '</div></div>';
+}
+
+function girlCardHtml(p) {
+  var sel = GIRLS.sel === p.reseller_id;
+  var kitTxt = p.kit_id ? ('kit #' + p.kit_id + ' · ' + (p.kit_status === 'aguardando_fechamento' ? '⏳ pedindo fechamento' : 'na rua') + ' · fecha ' + ((p.kit_fecha_em || '?').split('-').reverse().join('/'))) : '<span style="color:#f87171">sem kit aberto</span>';
+  var venda = p.last_sale_at ? ('último lançamento ' + String(p.last_sale_at).slice(8,10) + '/' + String(p.last_sale_at).slice(5,7) + ' às ' + String(p.last_sale_at).slice(11,16)) : 'nenhum lançamento registrado';
+  return '<div class="kit-card" onclick="pickGirl(' + p.reseller_id + ')" style="cursor:pointer;' + (sel ? 'border-color:var(--ac);box-shadow:0 0 0 1px var(--ac) inset' : '') + '">' +
+    '<div style="display:flex;align-items:center;gap:8px">' +
+      '<b style="font-size:15px">' + esc(p.name) + '</b>' +
+      '<span style="font-size:10px;color:' + (p.status === 'ativa' ? '#4ade80' : 'var(--dg)') + '">' + (p.status === 'ativa' ? '✅ ativa' : '❌ ' + esc(p.status)) + '</span>' +
+      (p.due_open_cents > 0 ? '<span style="font-size:10px;color:#ffa500;margin-left:auto">deve ' + fmt(p.due_open_cents) + '</span>' : '') +
+    '</div>' +
+    '<div style="font-size:11.5px;color:var(--t3);margin-top:4px">' + kitTxt + '</div>' +
+    '<div style="font-size:12px;margin-top:6px">' + (p.kit_id ? ('📦 <b>' + p.units_in_hand + '</b> na mão = ' + fmt(p.value_in_hand_cents) + ' · 🧾 lançado ' + fmt(p.sold_in_kit_cents)) : '—') + '</div>' +
+    '<div style="font-size:11px;color:var(--t3);margin-top:4px">' + esc(venda) + '</div>' +
+  '</div>';
+}
+
+function girlProfileHtml() {
+  var d = GIRLS.data;
+  if (!GIRLS.sel) return '<div class="panel"><div class="empty">Escolha uma menina acima. 👆</div></div>';
+  if (GIRLS.busy) return '<div class="panel"><div class="empty">Carregando o perfil dela...</div></div>';
+  if (!d || d.error) return '<div class="panel"><div class="empty">' + esc((d && d.error) || 'não consegui carregar') + '</div></div>';
+  var g = d.reseller, kit = d.open_kit, items = d.items || [];
+
+  var dados = '<div style="display:flex;flex-wrap:wrap;gap:14px;font-size:12.5px;color:var(--t2)">' +
+    '<span>📞 ' + esc(g.phone || 'sem telefone') + '</span>' +
+    '<span>📍 ' + esc(g.bairro || (g.address ? String(g.address).slice(0, 40) : 'sem endereço')) + '</span>' +
+    '<span>🧮 comissão ' + Math.round((g.commission_pct || 0.25) * 100) + '%</span>' +
+    '<span>🔑 portal: ' + esc(d.portal_username || 'sem usuário criado') + '</span>' +
+    '<span style="color:var(--t3)">desde ' + String(g.created_at || '').slice(0, 10) + '</span></div>';
+
+  var corpo = '<div class="panel"><div class="st" style="margin-top:0">' + esc(g.name) +
+    ' <span style="font-weight:400;font-size:12px;color:var(--t3)">· ' + (kit ? ('kit #' + kit.id + ' (ciclo ' + kit.cycle_number + ')') : 'sem kit aberto') + '</span>' +
+    '<button class="btn-sm" style="margin-left:10px" onclick="editGirl(' + g.id + ')">✏️ Editar dados</button>' +
+    (kit && items.some(function(i){ return i.quantity_available > 0; }) ? '<button class="btn-sm ok" style="margin-left:6px" onclick="openTransfer(' + kit.id + ')">🔄 Transferir produto pra outra</button>' : '') +
+    '</div>' + dados;
+
+  if (!kit) {
+    corpo += '<div style="margin-top:12px;padding:10px 12px;background:rgba(248,113,113,.08);border-left:3px solid #f87171;font-size:12.5px">' +
+      '⚠️ ' + esc(g.name) + ' não tem kit na rua, então não dá para tirar produto dela. Monte/entregue um kit antes.</div>';
+  } else {
+    var s = kit.summary || {};
+    corpo += '<div style="font-size:12px;color:var(--t3);margin:10px 0">entregue em ' + String(kit.delivered_at || '').slice(0, 10) +
+      ' · fecha em ' + ((kit.fecha_em || '?').split('-').reverse().join('/')) + ' · <b>' + (s.un || 0) + '</b> unidade(s) na mão (' + fmt(s.value_cents) + ')' +
+      (s.pending_un ? ' · ' + s.pending_un + ' a conferir' : '') + (s.returned_un ? ' · ' + s.returned_un + ' devolvida(s)' : '') + (s.kept_un ? ' · ' + s.kept_un + ' retida(s)' : '') + '</div>';
+    if (!items.length) {
+      corpo += '<div class="empty" style="padding:10px">Kit sem produtos lançados.</div>';
+    } else {
+      corpo += '<div style="overflow-x:auto"><table style="width:100%"><tr><th style="text-align:left">Produto</th><th style="text-align:center">Na mão</th>' +
+        '<th style="text-align:center">Vendido</th><th style="text-align:center">A conferir</th><th style="text-align:right">Preço</th><th style="text-align:right">Valor na mão</th><th></th></tr>' +
+        items.map(function(i){
+          return '<tr><td style="text-align:left">' + esc(i.product_name) + '</td>' +
+            '<td style="text-align:center;font-weight:700;color:' + (i.quantity_available > 0 ? '#ffa500' : 'var(--t3)') + '">' + i.quantity_available + '</td>' +
+            '<td style="text-align:center;color:#4ade80">' + i.quantity_confirmed_sold + '</td>' +
+            '<td style="text-align:center">' + i.quantity_pending_closure + '</td>' +
+            '<td style="text-align:right">' + fmt(i.unit_sale_price_cents) + '</td>' +
+            '<td style="text-align:right">' + fmt(i.quantity_available * i.unit_sale_price_cents) + '</td>' +
+            '<td style="text-align:right">' + (i.quantity_available > 0 ? '<button class="btn-s" onclick="openTransfer(' + kit.id + ',' + i.product_id + ')">🔄 mover</button>' : '—') + '</td></tr>';
+        }).join('') + '</table></div>';
+    }
+    if (kit.status === 'aguardando_fechamento') {
+      corpo += '<div style="margin-top:10px;font-size:12px;color:#ffa500">⏳ Ela pediu o fechamento deste ciclo — ainda dá para transferir até você confirmar.</div>';
+    }
+  }
+
+  var hist = d.history || [];
+  if (hist.length) {
+    corpo += '<div class="st" style="font-size:13px;margin-top:18px">📚 Ciclos já fechados</div>' +
+      '<table style="width:100%"><tr><th>Ciclo</th><th style="text-align:center">Fechou</th><th style="text-align:right">Vendido</th>' +
+      '<th style="text-align:right">Você recebeu</th><th style="text-align:right">Ainda deve</th></tr>' +
+      hist.map(function(h){
+        return '<tr><td>#' + h.kit_id + ' <span style="color:var(--t3);font-size:11px">(ciclo ' + h.cycle_number + ')</span></td>' +
+          '<td style="text-align:center;font-size:11.5px">' + String(h.closed_at || '').slice(0, 10) + '</td>' +
+          '<td style="text-align:right">' + fmt(h.total_sold_confirmed_cents) + '</td>' +
+          '<td style="text-align:right;color:#4ade80">' + fmt(h.paid_cents) + '</td>' +
+          '<td style="text-align:right;color:' + (h.open_cents > 0 ? '#f87171' : '#4ade80') + '">' + (h.open_cents > 0 ? fmt(h.open_cents) : 'quitado ✓') + '</td></tr>';
+      }).join('') + '</table>';
+  }
+  var outras = (d.candidates || []).filter(function(c){ return c.reseller_id !== g.id; });
+  corpo += '<div style="font-size:11.5px;color:var(--t3);margin-top:14px">' +
+    (outras.length ? ('Pode receber produto de ' + esc(g.name) + ': ' + outras.map(function(c){ return esc(c.name) + ' (kit #' + c.kit_id + ')'; }).join(' · ') ) : 'Nenhuma outra menina com kit aberto para receber produto.') + '</div>';
+  return corpo + '</div>';
+}
+
+function drawGirls() {
+  var v = $('#v-girls'); if (!v) return;
+  var cards = '<div class="panel"><div class="st" style="margin-top:0">Meninas</div>' +
+    '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px">' +
+    GIRLS.list.map(girlCardHtml).join('') + '</div></div>';
+  v.innerHTML = girlHeadHtml() + cards + girlProfileHtml();
+}
+
+// ✏️ editar o cadastro dela (mesma rota que a aba Revendedoras usa)
+function editGirl(id) {
+  var d = GIRLS.data; if (!d) return;
+  var g = d.reseller;
+  var ov = document.createElement('div');
+  ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px';
+  var st = ['ativa','inativa','pausada'].map(function(s){ return '<option value="' + s + '"' + (g.status === s ? ' selected' : '') + '>' + s + '</option>'; }).join('');
+  ov.innerHTML = '<div style="background:var(--p1);border:1px solid var(--bd);border-radius:var(--r3);padding:26px;max-width:460px;width:100%">' +
+    '<h2 style="margin:0 0 16px;font-size:18px;color:var(--ac)">Editar ' + esc(g.name) + '</h2>' +
+    '<div class="ig"><label style="font-size:11px;color:var(--t3)">NOME</label><input id="egNome" value="' + esc(g.name) + '" style="width:100%" /></div>' +
+    '<div class="ig"><label style="font-size:11px;color:var(--t3)">TELEFONE</label><input id="egFone" value="' + esc(g.phone || '') + '" placeholder="(16) 9 0000-0000" style="width:100%" /></div>' +
+    '<div class="ig"><label style="font-size:11px;color:var(--t3)">BAIRRO</label><input id="egBairro" value="' + esc(g.bairro || '') + '" style="width:100%" /></div>' +
+    '<div class="ig"><label style="font-size:11px;color:var(--t3)">ENDEREÇO</label><input id="egEnd" value="' + esc(g.address || '') + '" style="width:100%" /></div>' +
+    '<div style="display:flex;gap:10px">' +
+      '<div class="ig" style="flex:1"><label style="font-size:11px;color:var(--t3)">COMISSÃO (%)</label><input id="egCom" type="number" min="0" max="90" step="1" value="' + Math.round((g.commission_pct || 0.25) * 100) + '" style="width:100%" /></div>' +
+      '<div class="ig" style="flex:1"><label style="font-size:11px;color:var(--t3)">STATUS</label><select id="egStatus" style="width:100%">' + st + '</select></div>' +
+    '</div>' +
+    '<div style="font-size:11px;color:var(--t3);margin-top:6px">A comissão nova vale para os kits que fecharem daqui pra frente; fechamento antigo já foi calculado e não é reescrito.</div>' +
+    '<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:18px">' +
+      '<button id="egCancel" style="background:var(--p2);color:var(--t1);border:1px solid var(--bds);border-radius:var(--r1);padding:10px 20px;cursor:pointer">Cancelar</button>' +
+      '<button id="egSave" style="background:var(--ag);color:var(--bg);border:none;border-radius:var(--r1);padding:10px 20px;font-weight:600;cursor:pointer">Salvar</button>' +
+    '</div></div>';
+  document.body.appendChild(ov);
+  ov.querySelector('#egCancel').onclick = function(){ ov.remove(); };
+  ov.addEventListener('click', function(e){ if (e.target === ov) ov.remove(); });
+  ov.querySelector('#egSave').onclick = async function(){
+    var body = { name: ov.querySelector('#egNome').value.trim(), phone: ov.querySelector('#egFone').value.trim(),
+      bairro: ov.querySelector('#egBairro').value.trim(), address: ov.querySelector('#egEnd').value.trim(),
+      commission_pct: (parseInt(ov.querySelector('#egCom').value, 10) || 0) / 100, status: ov.querySelector('#egStatus').value };
+    if (!body.name) return toast('O nome não pode ficar em branco.');
+    try {
+      await api('/api/resellers/' + id, { method: 'PUT', body: JSON.stringify(body) });
+      ov.remove(); toast('Cadastro atualizado ✅', 'ok');
+      GIRLS.data = null; await loadGirlProfile(id);
+      var l = await api('/api/admin/reseller-profiles'); GIRLS.list = l.profiles || []; drawGirls();
+    } catch (e) { toast('Erro: ' + e.message); }
+  };
+}
+
+// 🔄 transferir N unidades de um produto do kit `fromKitId` para o kit aberto de outra menina
+function openTransfer(fromKitId, productId) {
+  var d = GIRLS.data; if (!d || !d.open_kit) return toast('Ela precisa de um kit aberto para tirar produto.');
+  var movable = (d.items || []).filter(function(i){ return i.quantity_available > 0; });
+  if (!movable.length) return toast('Nada disponível para mover — tudo que ela tem já foi vendido, devolvido ou retido.');
+  var others = (d.candidates || []).filter(function(c){ return c.kit_id !== fromKitId; });
+  if (!others.length) return toast('Nenhuma outra menina com kit aberto para receber.');
+
+  var ov = document.createElement('div');
+  ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px';
+  ov.innerHTML = '<div style="background:var(--p1);border:1px solid var(--bd);border-radius:var(--r3);padding:26px;max-width:480px;width:100%">' +
+    '<h2 style="margin:0 0 6px;font-size:18px;color:var(--ac)">🔄 Transferir produto</h2>' +
+    '<div style="font-size:12px;color:var(--t3);margin-bottom:14px">De <b>' + esc(d.reseller.name) + '</b> (kit #' + fromKitId + ') para outra menina. ' +
+      'Só sai unidade ainda não vendida, e o estoque físico da empresa não muda — a peça troca de mão.</div>' +
+    '<div class="ig"><label style="font-size:11px;color:var(--t3)">PRODUTO</label>' +
+      '<select id="trProd" style="width:100%">' + movable.map(function(i){
+        return '<option value="' + i.product_id + '" data-max="' + i.quantity_available + '"' + (productId === i.product_id ? ' selected' : '') + '>' +
+          esc(i.product_name) + ' — ' + i.quantity_available + ' na mão · ' + fmt(i.unit_sale_price_cents) + '</option>';
+      }).join('') + '</select></div>' +
+    '<div class="ig"><label style="font-size:11px;color:var(--t3)">QUANTIDADE</label>' +
+      '<input id="trQtd" type="number" min="1" value="1" style="width:100%" /></div>' +
+    '<div class="ig"><label style="font-size:11px;color:var(--t3)">PARA QUEM (kit aberto)</label>' +
+      '<select id="trTo" style="width:100%">' + others.map(function(c){
+        return '<option value="' + c.kit_id + '">' + esc(c.name) + ' — kit #' + c.kit_id + (c.status === 'aguardando_fechamento' ? ' (⏳ pedindo fechamento)' : '') + '</option>';
+      }).join('') + '</select></div>' +
+    '<div class="ig"><label style="font-size:11px;color:var(--t3)">MOTIVO (opcional, fica no histórico)</label>' +
+      '<input id="trNote" placeholder="ex: a Gizelle devolveu e ficou com a Yasmin" style="width:100%" /></div>' +
+    '<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:18px">' +
+      '<button id="trCancel" style="background:var(--p2);color:var(--t1);border:1px solid var(--bds);border-radius:var(--r1);padding:10px 20px;cursor:pointer">Cancelar</button>' +
+      '<button id="trGo" style="background:var(--ag);color:var(--bg);border:none;border-radius:var(--r1);padding:10px 20px;font-weight:600;cursor:pointer">Transferir</button>' +
+    '</div></div>';
+  document.body.appendChild(ov);
+  var selP = ov.querySelector('#trProd'), qtd = ov.querySelector('#trQtd');
+  function syncMax(){ var o = selP.options[selP.selectedIndex]; if (o) qtd.max = o.getAttribute('data-max'); }
+  selP.onchange = syncMax; syncMax();
+  ov.querySelector('#trCancel').onclick = function(){ ov.remove(); };
+  ov.addEventListener('click', function(e){ if (e.target === ov) ov.remove(); });
+  ov.querySelector('#trGo').onclick = async function(){
+    var pid = parseInt(selP.value, 10), q = parseInt(qtd.value, 10), to = parseInt(ov.querySelector('#trTo').value, 10);
+    if (!pid || !q || q < 1 || !to) return toast('Preencha produto, quantidade e destino.');
+    var btn = ov.querySelector('#trGo'); btn.disabled = true; btn.textContent = 'Transferindo...';
+    try {
+      var out = await api('/api/admin/transfer-item', { method: 'POST', body: JSON.stringify({
+        from_kit_id: fromKitId, to_kit_id: to, product_id: pid, quantity: q, note: ov.querySelector('#trNote').value.trim() || null }) });
+      ov.remove(); toast((out && out.message ? out.message : 'Transferido') + ' ✅', 'ok');
+      GIRLS.data = null; await loadGirlProfile(GIRLS.sel);
+      var l = await api('/api/admin/reseller-profiles'); GIRLS.list = l.profiles || []; drawGirls();
+    } catch (e) {
+      btn.disabled = false; btn.textContent = 'Transferir';
+      toast('Não transferi: ' + e.message);
+    }
+  };
 }
 
 async function renderMentorPortals() {

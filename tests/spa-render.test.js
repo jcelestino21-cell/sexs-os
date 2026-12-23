@@ -312,3 +312,98 @@ test('📆 menina com REAL no mês não aparece 2×: o kit novo fica só no mês
   assert.ok(!jan.includes('REAL — ') && !jan.includes('fechou 2026-12-22'), 'o fechamento de dezembro não migra pra janeiro');
   assert.equal(Math.round(reais(jan.split('TOTAL')[1])[0] * 100), 5000, 'rodapé de janeiro = os R$50,00 do kit #44');
 });
+// ───────────── 🧑‍🤝‍🧑 aba "PERFIL & TROCAS" (23/12) ─────────────
+/** A tela nova são várias funções irmãs (renderGirls + helpers). Extraio todas juntas. */
+/** O sandbox base não tem fmt/$$ — as funções novas usam os dois. */
+function girlsSandbox(opts) {
+  const sb = sandbox(opts);
+  sb.fmt = (c) => 'R$ ' + ((c || 0) / 100).toFixed(2); // igualzinha à fmt() da SPA
+  sb.$$ = () => [];
+  return sb;
+}
+
+function girlsBundle() {
+  const names = ['renderGirls', 'loadGirlProfile', 'pickGirl', 'girlHeadHtml', 'girlCardHtml', 'girlProfileHtml', 'drawGirls'];
+  let src = html.slice(html.indexOf('var GIRLS ='), html.indexOf(';', html.indexOf('var GIRLS =')) + 1) + '\n';
+  for (const n of names) {
+    const m = html.match(new RegExp(`(?:async )?function ${n}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}`));
+    assert.ok(m, `função ${n} sumiu do index.html (renomeada? moveram pra outro arquivo?)`);
+    src += m[0] + '\n';
+  }
+  return src;
+}
+
+test('🧑‍🤝‍🧑 perfil das meninas renderiza: card com o que ela tem na mão + tabela do kit + botão de troca', async () => {
+  const sb = girlsSandbox({
+    apiMap: {
+      '/api/admin/reseller-profiles': { profiles: [
+        { reseller_id: 1, name: 'Maira', status: 'ativa', phone: '(16) 9', commission_pct: 0.25, bairro: 'Centro', since: '2026-08-10 10:00:00',
+          last_sale_at: '2026-12-23 16:14:44', closures: 4, due_total_cents: 28293, paid_total_cents: 21220, due_open_cents: 7073,
+          kit_id: 47, kit_status: 'entregue', kit_delivered_at: '2026-12-22 18:32:24', kit_fecha_em: '2027-01',
+          units_in_hand: 25, value_in_hand_cents: 162260, sold_in_kit_cents: 16464 },
+        { reseller_id: 2, name: 'Flávia', status: 'ativa', phone: null, commission_pct: 0.3, bairro: null, since: '2026-08-10 10:00:00',
+          last_sale_at: null, closures: 3, due_total_cents: 0, paid_total_cents: 0, due_open_cents: 0,
+          kit_id: null, kit_status: null, kit_delivered_at: null, kit_fecha_em: null, units_in_hand: 0, value_in_hand_cents: 0, sold_in_kit_cents: 0 },
+      ] },
+    },
+  });
+  sb.GIRLS_SEED = null;
+  vm.runInContext(girlsBundle() + '\nrenderGirls();', sb);
+  await new Promise((r) => setTimeout(r, 50));
+  const out = sb.els['#v-girls'].innerHTML;
+  assert.ok(!out.includes('Cannot read properties'), 'a tela caiu no catch: ' + out.slice(0, 160));
+  assert.ok(out.includes('Maira') && out.includes('Flávia'), 'as duas meninas aparecem');
+  assert.ok(out.includes('<b>25</b> na mão = R$ 1622.60'), 'unidades e valor na mão da Maira: ' + (out.match(/na mão = [^<]*/) || ['-'])[0]);
+  assert.ok(out.includes('sem kit aberto'), 'Flávia é marcada como sem kit');
+  assert.ok(out.includes('deve R$ 70.73'), 'pendência de acerto aparece no card');
+  assert.ok(out.includes('último lançamento 23/12'), 'data do último lançamento ajuda a ver se ela lançou');
+});
+
+test('🧑‍🤝‍🧑 perfil carregado mostra o kit linha a linha, o histórico e o botão de transferir', async () => {
+  const sb = girlsSandbox({
+    apiMap: {
+      '/api/admin/reseller-profiles': { profiles: [{ reseller_id: 1, name: 'Maira', status: 'ativa', kit_id: 47, kit_status: 'entregue', kit_fecha_em: '2027-01', units_in_hand: 3, value_in_hand_cents: 7500, sold_in_kit_cents: 0, due_open_cents: 0, closures: 1, commission_pct: 0.25 }] },
+      '/api/admin/reseller-profile/1': {
+        reseller: { id: 1, name: 'Maira', status: 'ativa', phone: '(16) 91111-2222', bairro: 'Centro', address: 'Rua A, 1', commission_pct: 0.25, created_at: '2026-08-10 10:00:00' },
+        portal_username: 'maira',
+        open_kit: { id: 47, cycle_number: 5, status: 'entregue', delivered_at: '2026-12-22 18:32:24', fecha_em: '2027-01', summary: { un: 3, value_cents: 7500, sold_cents: 0, pending_un: 0, returned_un: 0, kept_un: 0 } },
+        items: [
+          { product_id: 11, product_name: 'Papermint Lâminas Refrescantes', quantity_available: 1, quantity_confirmed_sold: 0, quantity_pending_closure: 0, quantity_returned: 0, quantity_kept_by_reseller: 0, unit_sale_price_cents: 750 },
+          { product_id: 5, product_name: 'Egg Magical', quantity_available: 2, quantity_confirmed_sold: 1, quantity_pending_closure: 0, quantity_returned: 0, quantity_kept_by_reseller: 0, unit_sale_price_cents: 3000 },
+        ],
+        history: [{ kit_id: 36, cycle_number: 2, closed_at: '2026-12-22 18:02:27', total_sold_confirmed_cents: 28293, paid_cents: 21220, open_cents: 7073 }],
+        candidates: [{ kit_id: 47, reseller_id: 1, name: 'Maira' }, { kit_id: 43, reseller_id: 9, name: 'Yasmin' }],
+      },
+    },
+  });
+  vm.runInContext(girlsBundle() + "\nGIRLS.sel = 1;\nrenderGirls();", sb);
+  await new Promise((r) => setTimeout(r, 60));
+  const out = sb.els['#v-girls'].innerHTML;
+  assert.ok(!out.includes('Cannot read properties'), 'sem exceção: ' + out.slice(0, 160));
+  assert.ok(out.includes('Papermint Lâminas Refrescantes'), 'produto do kit na tabela');
+  assert.ok(out.includes('Egg Magical'), 'todas as linhas');
+  assert.ok(out.includes('Transferir produto pra outra'), 'botão de troca visível porque tem unidade na mão');
+  assert.equal((out.match(/🔄 mover/g) || []).length, 2, 'cada linha com unidade na mão ganha o botão mover');
+  assert.ok(out.includes('portal: maira'), 'usuário do portal dela');
+  assert.ok(out.includes('Yasmin'), 'lista quem pode receber');
+  assert.ok(out.includes('Ciclos já fechados'), 'tabela de histórico');
+  assert.ok(out.includes('R$ 70.73'), 'o que ela ainda deve de acerto aparece');
+});
+
+test('🧑‍🤝‍🧑 menina sem kit aberto recebe o aviso e não ganha botão de transferir', async () => {
+  const sb = girlsSandbox({
+    apiMap: {
+      '/api/admin/reseller-profiles': { profiles: [{ reseller_id: 2, name: 'Flávia', status: 'ativa', kit_id: null, units_in_hand: 0, value_in_hand_cents: 0, sold_in_kit_cents: 0, due_open_cents: 0, closures: 3, commission_pct: 0.3 }] },
+      '/api/admin/reseller-profile/2': {
+        reseller: { id: 2, name: 'Flávia', status: 'ativa', phone: null, bairro: null, address: null, commission_pct: 0.3, created_at: '2026-08-10 10:00:00' },
+        portal_username: null, open_kit: null, items: [], history: [], candidates: [],
+      },
+    },
+  });
+  vm.runInContext(girlsBundle() + "\nGIRLS.sel = 2;\nrenderGirls();", sb);
+  await new Promise((r) => setTimeout(r, 50));
+  const out = sb.els['#v-girls'].innerHTML;
+  assert.ok(out.includes('não tem kit na rua'), 'explica por que não dá para trocar');
+  assert.ok(!out.includes('Transferir produto pra outra'), 'sem botão de troca');
+  assert.ok(out.includes('sem usuário criado'), 'diz se o portal dela nem existe');
+});
