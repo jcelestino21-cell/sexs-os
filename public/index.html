@@ -2387,7 +2387,7 @@ async function renderFinancial() {
           '<div style="height:12px;border-radius:6px;overflow:hidden;display:flex;margin:8px 0 6px;background:var(--p3)">' +
             '<div style="width:' + pct + '%;background:#4ade80"></div><div style="flex:1;background:var(--ac)"></div></div>' +
           ln('🔄 Giro — tem que voltar em produto (custo do que saiu)', dGiro, '#4ade80') +
-          ln('📈 Lucro — é seu', dLucro, 'var(--ac)') +
+          ln(dLucro >= 0 ? '📈 Lucro — é seu' : '📈 ainda falta repor do giro', dLucro, dLucro >= 0 ? 'var(--ac)' : '#f87171') +
         '</div>' +
         '<div style="font-size:11.5px;color:var(--t3);margin-top:8px">' +
           '🎒 no bolso hoje: 🔄 ' + f(g.bolso_giro_cents || 0) + ' · 📈 ' + f(g.bolso_lucro_cents || 0) + ' · total ' + f(saldoG) +
