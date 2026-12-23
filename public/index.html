@@ -2320,7 +2320,7 @@ async function renderFinancial() {
           '<span style="font-size:11px;text-transform:uppercase;letter-spacing:1px;color:var(--t3)">🔄 Caixa de giro — sobra do dinheiro guardado</span>' +
           '<b style="font-size:20px;color:' + (saldoG < 0 ? '#f87171' : '#34d399') + '">' + f(saldoG) + '</b>' +
         '</div>' +
-        '<div style="font-size:11.5px;color:var(--t3);margin-top:4px">cofre ' + f(g.abertura_cents) + ' + entradas ' + f(g.entradas_cents) + ' − saídas ' + f(g.saidas_cents) + ' &nbsp;·&nbsp; compras de mercadoria ' + f(g.compras_meradoria_cents) + ' · contas pagas ' + f(g.contas_pagas_cents) + ' · saques ' + f(g.saques_cents) + '</div>' +
+        '<div style="font-size:11.5px;color:var(--t3);margin-top:4px">cofre ' + f(g.abertura_cents) + ' + entradas ' + f(g.entradas_cents) + ' − saídas ' + f(g.saidas_cents) + ' &nbsp;·&nbsp; compras de mercadoria ' + f(g.compras_meradoria_cents) + ' · fixas pagas ' + f(g.fixas_pagas_cents || 0) + ' · contas do caderno ' + f(g.contas_pagas_cents) + ' · saques ' + f(g.saques_cents) + '</div>' +
         '<div style="display:flex;gap:6px;margin-top:8px;align-items:center;flex-wrap:wrap"><span style="font-size:11px;color:var(--t3)">já tinha no cofre da empresa:</span><input id="lg-abertura" type="number" step="0.01" min="0" placeholder="R$ 0,00" value="' + (g.abertura_cents ? (g.abertura_cents / 100).toFixed(2).replace('.', ',') : '') + '" style="width:110px;padding:4px 6px"><button class="btn-sm" onclick="__setGiroOpening()">salvar</button><span style="font-size:10.5px;color:var(--t3)">· lucro é cartão à parte — saque não muda lucro</span></div>' +
       '</div>';
     }
