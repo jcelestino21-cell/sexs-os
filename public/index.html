@@ -2241,58 +2241,54 @@ async function renderFinancial() {
     // 📆 Ciclo em aberto: previsão viva por revendedora com kit na rua (endpoint dedicado,
     // que usa a mesma régua de custo/comissão do fechamento — o "tem que bater" é por construção).
     // 📖 História da menina no mês: fechou → REAL → 🔁 renovou → previsão do kit novo.
-    var storyRows = (storyData && storyData.resellers) || [];
-    var storyHtml = '';
-    if (storyRows.length) {
-      storyHtml = '<div class="panel" style="margin-bottom:16px">' +
-        '<div class="st" style="margin-top:0">📖 Movimentação do mês — ' + ledgerMonth.split('-').reverse().join('/') + '<span style="font-weight:400;font-size:11px;color:var(--t3)"> · o que fechou aqui fica pra sempre neste mês (real); o kit renovado já chega como previsão do mês em que vai fechar</span></div>' +
-        '<div style="overflow-x:auto"><table style="width:100%;font-size:12px"><tr><th style="text-align:left">Menina</th><th style="text-align:left">Fechou neste mês (REAL)</th><th style="text-align:center">Acerto</th><th style="text-align:left">🔁 Kit novo — previsão</th></tr>' +
-        storyRows.map(function(r){
-          var cl = (r.closed || [])[0];
-          var nx = r.next;
-          var fechCol = cl ? ('<b>#' + cl.kit_id + '</b> · fat <b style="color:#4ade80">' + f(cl.revenue_cents) + '</b> · custo ' + f(cl.cogs_cents) + '<br><span style="font-size:11px">lucro <b>' + f(cl.gross_profit_cents) + '</b> · você recebe ' + f(cl.due_cents) + '</span>') : '<span style="color:var(--t3)">— (nada fechou neste mês)</span>';
-          var acertoCol = cl ? (cl.pending_cents > 0 ? ('<span style="color:#ffa500">a acertar ' + f(cl.pending_cents) + '</span>') : '<span style="color:#4ade80">quitado ✓</span>') : '—';
-          var renCol;
-          if (!cl) { renCol = nx ? ('<b>#' + nx.kit_id + '</b> ' + (nx.status === 'aguardando_fechamento' ? '⏳ conferência' : 'na rua') + ' · previsão ' + f(nx.due_forecast_cents) + ' · lucro ~' + f(nx.lucro_forecast_cents) + '<br><span style="font-size:11px;color:#60a5fa;font-weight:700">fecha em ' + (nx.fecha_em || '?').split('-').reverse().join('/') + '</span>') : '<span style="color:var(--t3)">—</span>'; }
-          else if (r.renovada && nx) { renCol = '<b>🔁 #' + nx.kit_id + '</b> entregue · previsão ' + f(nx.due_forecast_cents) + ' · lucro ~' + f(nx.lucro_forecast_cents) + '<br><span style="font-size:11px;color:#60a5fa;font-weight:700">fecha em ' + (nx.fecha_em || '?').split('-').reverse().join('/') + ' → aparece naquele mês</span>'; }
-          else { renCol = '<span style="color:#f87171;font-size:11.5px">ainda não renovou — montar o kit do próximo ciclo</span>'; }
-          return '<tr><td style="text-align:left"><b>' + esc(r.reseller || ('#' + r.reseller_id)) + '</b></td><td style="text-align:left">' + fechCol + '</td><td style="text-align:center">' + acertoCol + '</td><td style="text-align:left">' + renCol + '</td></tr>';
-        }).join('') + '</table></div></div>';
-    }
-
     var cf = cfData || { kits: [], totals: {} };
-    var cfMes = finMode === 'year' ? '' : (localStorage.getItem('sexs_fin_month') || new Date().toISOString().slice(0,7));
-    (function(){ var all=(cfData&&cfData.kits)||[]; var fora=all.filter(function(r){return cfMes && r.fechar_em && r.fechar_em!==cfMes;});
+    var cfMes = /^\d{4}-\d{2}$/.test(finPeriod) ? finPeriod : ledgerMonth;
+    var story = (storyData && storyData.resellers) || [];
+    (function(){ var all=(cfData&&cfData.kits)||[]; var fora=all.filter(function(r){return r.fechar_em && r.fechar_em!==cfMes;});
       var dentro=all.filter(function(r){return fora.indexOf(r)===-1;});
       cfData=Object.assign({},cfData,{kits:dentro}); window.__cfFora = fora; })();
     var cycleKits = cf.kits || [];
+    var hasReal = story.some(function(r){ return (r.closed||[]).length; });
     var cycleHtml = '<div class="panel" style="margin-bottom:16px">' +
-      '<div class="st" style="margin-top:0">📆 Ciclo em aberto — ' + cycleKits.length + ' kit(s) na rua' +
-      '<span style="font-weight:400;font-size:11px;color:var(--t3)"> · anda conforme elas vendem; encerre o kit pra virar número real do mês</span></div>';
-    if (!cycleKits.length) {
-      cycleHtml += '<div style="padding:12px;color:var(--t3);font-size:12px">Nenhum kit em aberto — bom momento pra montar os kits do novo ciclo.</div></div>'; + ((window.__cfFora||[]).length ? '<div style=\"padding:10px 12px;font-size:12px;color:var(--t3)\">👉 ' + window.__cfFora.length + ' kit(s) renovado(s) contam no mês do fechamento deles (' + Array.from(new Set(window.__cfFora.map(function(r){return r.fechar_em ? r.fechar_em.split('-').reverse().join('/') : '?'}))).join(', ') + ')</div>' : '')
+      '<div class="st" style="margin-top:0">📆 Ciclo de ' + cfMes.split('-').reverse().join('/') + ' — fechados: REAL · abertos: previsão' +
+      '<span style="font-weight:400;font-size:11px;color:var(--t3)"> · kit entregue dia 20 fecha dia 20 do mês seguinte; troque o período e a tela inteira acompanha</span></div>';
+    if (!cycleKits.length && !hasReal) {
+      cycleHtml += '<div style="padding:12px;color:var(--t3);font-size:12px">Nenhum kit em aberto nem fechado neste mês — bom momento pra montar os kits do novo ciclo.</div>';
     } else {
-      var cft = cf.totals || {};
       var fora = window.__cfFora || [];
-      cycleHtml += (fora.length ? '<div style=\"padding:8px 12px 0;font-size:11.5px;color:var(--t3)\">👉 ' + fora.length + ' kit(s) renovado(s) NÃO entram aqui — contam só no faturamento do mês do fechamento (' + Array.from(new Set(fora.map(function(r){return r.fechar_em ? r.fechar_em.split('-').reverse().join('/') : '?'}))).join(', ') + ')</div>' : '') + '<div style="overflow-x:auto"><table style="width:100%;font-size:12.5px"><tr><th style="text-align:left">Revendedora</th><th style="text-align:center">Kit</th><th style="text-align:center" title="entrega + 30 dias: kit entregue dia 20 fecha dia 20 do mês seguinte e já conta como faturamento dele">Fecha em</th><th style="text-align:right">Vendido</th><th style="text-align:right">Você recebe</th><th style="text-align:right">🔄 Giro</th><th style="text-align:right">📈 Lucro previsto</th><th style="text-align:right">Acerto</th></tr>' +
-        cycleKits.map(function(r){
-          var vendido = r.sold_confirmada_cents + r.sold_informada_cents;
-          var giro = r.giro_confirmado_cents + r.giro_informado_cents;
-          return '<tr><td style="text-align:left"><b>' + esc(r.reseller) + '</b> <span style="color:var(--t3);font-size:10px">segura ' + Math.round(r.commission_pct*100) + '%</span></td>' +
-            '<td style="text-align:center">#' + r.kit_id + (r.status === 'aguardando_fechamento' ? ' ⏳' : '') + '</td>' +
-            '<td style="text-align:center;font-size:11px' + (r.fechar_em && r.fechar_em > ((new Date()).toISOString().slice(0, 7)) ? ';color:#60a5fa;font-weight:700' : ';color:var(--t3)') + '">' + (r.fechar_em ? r.fechar_em.split('-').reverse().join('/') + ' →' : '—') + '</td>' +
-            '<td style="text-align:right">' + f(vendido) + (r.sold_informada_cents ? ' <span style="color:var(--t3);font-size:9.5px">(+' + f(r.sold_informada_cents) + ' informado)</span>' : '') + '</td>' +
-            '<td style="text-align:right">' + f(r.due_forecast_cents) + '</td>' +
-            '<td style="text-align:right;color:#4ade80">' + f(giro) + '</td>' +
-            '<td style="text-align:right;font-weight:700;color:var(--ac)">' + f(r.lucro_forecast_cents) + '</td>' +
-            '<td style="text-align:right;font-size:11.5px">' + (r.pending_confirmed_cents > 0 ? '<span style="color:#ffa500">a acertar ' + f(r.pending_confirmed_cents) + '</span>' : (r.paid_cents > 0 ? '<span style="color:#4ade80">quitado ✓</span>' : '—')) + '</td></tr>';
-        }).join('') +
-        '<tr style="border-top:2px solid var(--ac);font-weight:700"><td style="text-align:left">TOTAL DO CICLO</td><td></td><td></td>' +
-        '<td style="text-align:right">' + f(cft.sold_cents||0) + '</td><td style="text-align:right">' + f(cft.due_forecast_cents||0) + '</td>' +
-        '<td style="text-align:right;color:#4ade80">' + f(cft.giro_cents||0) + '</td><td style="text-align:right;color:var(--ac)">' + f(cft.lucro_forecast_cents||0) + '</td>' +
-        '<td style="text-align:right;font-size:11px">' + ((cft.pending_cents||0) > 0 ? 'a acertar ' + f(cft.pending_cents) : (cft.paid_cents ? 'pago ' + f(cft.paid_cents) : '—')) + '</td></tr>' +
-      '</table></div></div>';
+      var cft = cf.totals || {};
+      if (fora.length) cycleHtml += '<div style="padding:8px 12px 0;font-size:11.5px;color:var(--t3)">👉 ' + fora.length + ' kit(s) abertos fecham em outro mês (' + Array.from(new Set(fora.map(function(r){return r.fechar_em ? r.fechar_em.split('-').reverse().join('/') : '?'}))).join(', ') + ') — aparecem lá</div>';
+      var totR={rev:0,rec:0,giro:0,luc:0};
+      var realRows = story.filter(function(r){return (r.closed||[]).length;}).map(function(r){
+        var c=r.closed[0]; totR.rev+=c.revenue_cents; totR.rec+=c.paid_cents; totR.giro+=c.cogs_cents; totR.luc+=c.gross_profit_cents;
+        var ren = r.renovada && r.next ? ('<span style="color:#60a5fa;font-weight:700">🔁 renovada — kit #' + r.next.kit_id + ' fecha ' + (r.next.fecha_em||'?').split('-').reverse().join('/') + '</span>') : '<span style="color:#f87171;font-size:11px">ainda não renovou</span>';
+        return '<tr style="background:rgba(52,211,153,.05)"><td style="text-align:left"><b>' + esc(r.reseller||('#'+r.reseller_id)) + '</b> <span style="color:#4ade80;font-size:10px;font-weight:700">REAL</span></td>' +
+          '<td style="text-align:center">#' + c.kit_id + '</td>' +
+          '<td style="text-align:center;font-size:11px;color:var(--t3)">fechou ' + String(c.closed_at||'').slice(0,10) + '</td>' +
+          '<td style="text-align:right"><b>' + f(c.revenue_cents) + '</b></td>' +
+          '<td style="text-align:right">' + (c.pending_cents>0 ? '<span style="color:#ffa500">a acertar ' + f(c.pending_cents) + '</span>' : '<span style="color:#4ade80">recebido ' + f(c.paid_cents) + ' ✓</span>') + '</td>' +
+          '<td style="text-align:right;color:#4ade80">' + f(c.cogs_cents) + '</td>' +
+          '<td style="text-align:right;font-weight:700;color:var(--ac)">' + f(c.gross_profit_cents) + '</td>' +
+          '<td style="text-align:left;font-size:11px">' + ren + '</td></tr>';
+      }).join('');
+      var openRows = cycleKits.map(function(r){
+        var vendido=r.sold_confirmada_cents+r.sold_informada_cents; var giro=r.giro_confirmado_cents+r.giro_informado_cents;
+        return '<tr><td style="text-align:left"><b>' + esc(r.reseller) + '</b> <span style="color:var(--t3);font-size:10px">segura ' + Math.round(r.commission_pct*100) + '%</span></td>' +
+          '<td style="text-align:center">#' + r.kit_id + (r.status==='aguardando_fechamento' ? ' ⏳' : '') + '</td>' +
+          '<td style="text-align:center;font-size:11px' + (r.fechar_em && r.fechar_em > ((new Date()).toISOString().slice(0,7)) ? ';color:#60a5fa;font-weight:700' : ';color:var(--t3)') + '">' + (r.fechar_em ? r.fechar_em.split('-').reverse().join('/') + ' →' : '—') + '</td>' +
+          '<td style="text-align:right">' + f(vendido) + (r.sold_informada_cents ? ' <span style="color:var(--t3);font-size:9.5px">(+' + f(r.sold_informada_cents) + ' informado)</span>' : '') + '</td>' +
+          '<td style="text-align:right">' + f(r.due_forecast_cents) + '</td>' +
+          '<td style="text-align:right;color:#4ade80">' + f(giro) + '</td>' +
+          '<td style="text-align:right;font-weight:700;color:var(--ac)">' + f(r.lucro_forecast_cents) + '</td>' +
+          '<td style="text-align:right;font-size:11.5px">' + (r.pending_confirmed_cents>0 ? '<span style="color:#ffa500">a acertar ' + f(r.pending_confirmed_cents) + '</span>' : (r.paid_cents>0 ? '<span style="color:#4ade80">quitado ✓</span>' : '—')) + '</td></tr>';
+      }).join('');
+      cycleHtml += '<div style="overflow-x:auto"><table style="width:100%;font-size:12.5px"><tr><th style="text-align:left">Revendedora</th><th style="text-align:center">Kit</th><th style="text-align:center" title="fechado = data do encerramento; aberto = entrega + 30 dias (quando vira REAL deste mês)">Fecha em</th><th style="text-align:right">Vendido</th><th style="text-align:right">Você recebe</th><th style="text-align:right">🔄 Giro</th><th style="text-align:right">📈 Lucro</th><th style="text-align:left">Renovação</th></tr>' + realRows + openRows +
+        '<tr style="border-top:2px solid var(--ac);font-weight:700"><td style="text-align:left">TOTAL — ' + cfMes.split('-').reverse().join('/') + '</td><td colspan="2"></td>' +
+        '<td style="text-align:right">' + f((cft.sold_cents||0)+totR.rev) + '</td><td style="text-align:right">' + f((cft.due_forecast_cents||0)+totR.rec) + '</td>' +
+        '<td style="text-align:right;color:#4ade80">' + f((cft.giro_cents||0)+totR.giro) + '</td><td style="text-align:right;color:var(--ac)">' + f((cft.lucro_forecast_cents||0)+totR.luc) + '</td><td></td></tr>' +
+      '</table></div>';
     }
+    cycleHtml += '</div>';
 
     // 📒 Caderno do mês: lançamentos da CEO + pendências de acerto dos kits encerrados
     // (calculadas pelo sistema: devido do fechamento − repassamentos). Meses anteriores
@@ -2494,7 +2490,7 @@ async function renderFinancial() {
       '• <b>Caixa</b>: só entra dinheiro quando a revendedora paga o que vendeu' +
       '</div></div>';
 
-    v.innerHTML = filterHtml + storyHtml + cycleHtml + ledgerHtml + acertoHtml + comissaoHtml + fixedHtml + infoHtml;
+    v.innerHTML = filterHtml + cycleHtml + ledgerHtml + acertoHtml + comissaoHtml + fixedHtml + infoHtml;
   } catch(e) { v.innerHTML = '<div class="panel"><div class="empty">'+esc(e.message)+'</div></div>'; }
 }
 
