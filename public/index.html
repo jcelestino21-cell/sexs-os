@@ -1296,7 +1296,7 @@ async function addLedger() {
   try {
     await api('/api/financial/cash-ledger', { method: 'POST', body: JSON.stringify({
       direction: dir, description: desc, amount_cents: val, due_month: (window.__finLedgerMonth || null) }) });
-    toast(dir === 'pagar' ? 'Lançado pra pagar 📒' : 'Lançado pra receber 📒', 'ok');
+    toast(dir === 'pagar' ? 'Lançado pra pagar 📒' : dir === 'saque' ? 'Saque lançado 💸' : 'Lançado pra receber 📒', 'ok');
     renderFinancial();
   } catch(e) { toast('Erro: ' + e.message); }
 }
@@ -2307,6 +2307,23 @@ async function renderFinancial() {
       (window.__finIgnoredOn ? '<div style="margin-top:6px">' + ign.map(function(r){
         return '<div style="display:flex;gap:8px;align-items:center;padding:3px 0;border-bottom:1px solid var(--bd)"><span style="flex:1">' + esc(r.reseller) + ' · kit #' + r.kit_id + ' <span style="font-size:9.5px">(' + esc(r.reason || 'sem motivo') + ')</span></span><span style="color:var(--t3)">' + f(Math.max(0, r.due_cents - r.paid_cents)) + '</span><button class="btn-sm" style="padding:1px 8px" onclick="undismissSettlement(' + r.kit_id + ')">↺ reativar</button></div>';
       }).join('') + '</div>' : '') + '</div>' : '';
+    // 🔄 Cartão do caixa de giro — o número que ela pediu em 08/01: "paguei a conta,
+    // quanto sobrou do dinheiro guardado pra girar?" Sempre mostra a conta aberta.
+    var g = led.giro;
+    var giroHtml = '';
+    if (g) {
+      var saldoG = g.saldo_cents;
+      var setG = function(){ var v = (document.getElementById('lg-abertura') || {}).value; if (v === undefined) return; var c = Math.round(parseFloat(String(v).replace(',', '.')) * 100); if (!isFinite(c) || c < 0) return toast('valor inválido'); api('/api/financial/cash-ledger/opening', { method: 'POST', body: JSON.stringify({ amount_cents: c }) }).then(function(){ toast('Abertura do cofre salva 💰', 'ok'); renderFinancial(); }).catch(function(e){ toast('Erro: ' + e.message); }); };
+      window.__setGiroOpening = setG;
+      giroHtml = '<div style="background:var(--p2);border:1px solid var(--bd);border-left:4px solid ' + (saldoG < 0 ? '#f87171' : '#34d399') + ';border-radius:var(--r2);padding:12px 14px;margin-bottom:12px">' +
+        '<div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:6px">' +
+          '<span style="font-size:11px;text-transform:uppercase;letter-spacing:1px;color:var(--t3)">🔄 Caixa de giro — sobra do dinheiro guardado</span>' +
+          '<b style="font-size:20px;color:' + (saldoG < 0 ? '#f87171' : '#34d399') + '">' + f(saldoG) + '</b>' +
+        '</div>' +
+        '<div style="font-size:11.5px;color:var(--t3);margin-top:4px">cofre ' + f(g.abertura_cents) + ' + entradas ' + f(g.entradas_cents) + ' − saídas ' + f(g.saidas_cents) + ' &nbsp;·&nbsp; compras de mercadoria ' + f(g.compras_meradoria_cents) + ' · contas pagas ' + f(g.contas_pagas_cents) + ' · saques ' + f(g.saques_cents) + '</div>' +
+        '<div style="display:flex;gap:6px;margin-top:8px;align-items:center;flex-wrap:wrap"><span style="font-size:11px;color:var(--t3)">já tinha no cofre da empresa:</span><input id="lg-abertura" type="number" step="0.01" min="0" placeholder="R$ 0,00" value="' + (g.abertura_cents ? (g.abertura_cents / 100).toFixed(2).replace('.', ',') : '') + '" style="width:110px;padding:4px 6px"><button class="btn-sm" onclick="__setGiroOpening()">salvar</button><span style="font-size:10.5px;color:var(--t3)">· lucro é cartão à parte — saque não muda lucro</span></div>' +
+      '</div>';
+    }
     var pixChipHtml = '';
     try {
       var cmpy = (window.__finCompany = await api('/api/company').catch(function(){ return null; }));
@@ -2319,11 +2336,11 @@ async function renderFinancial() {
       }
     } catch(e) {}
     var ledgerHtml = '<div class="panel" style="margin-bottom:16px">' +
-      '<div class="st" style="margin-top:0">📒 Caderno do ' + monthCur.split('-').reverse().join('/') + '<span style="font-weight:400;font-size:11px;color:var(--t3)"> · o que ficou de meses anteriores continua aqui até você dar baixa</span></div>' +
+      '<div class="st" style="margin-top:0">📒 Caderno do ' + monthCur.split('-').reverse().join('/') + '<span style="font-weight:400;font-size:11px;color:var(--t3)"> · o que ficou de meses anteriores continua aqui até você dar baixa</span></div>' + giroHtml +
       '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px;align-items:center">' +
         '<input id="lg-desc" placeholder="ex.: imposto DAS / brinde revendedoras" style="flex:2;min-width:160px" />' +
         '<input id="lg-val" type="number" step="0.01" min="0.01" placeholder="R$" style="flex:1;min-width:80px" />' +
-        '<select id="lg-dir" style="padding:6px"><option value="pagar">📤 vou pagar</option><option value="receber">📥 vou receber</option></select>' +
+        '<select id="lg-dir" style="padding:6px"><option value="pagar">📤 vou pagar</option><option value="receber">📥 vou receber</option><option value="saque">💸 meu saque (fora do lucro)</option></select>' +
         '<button class="btn-sm ok" onclick="addLedger()">Lançar</button>' +
         '<span style="font-size:11px;color:var(--t3)">a data é o mês ' + (finMode === 'year' ? 'atual' : 'filtrado') + '</span>' +
       '</div>' +

@@ -16,6 +16,9 @@ const storeLink = require('./src/storeLink');
 const centralSales = require('./src/centralSales');
 
 const db = require('./db');
+// 🔄 Caixa de giro (08/01): saldo inicial do dinheiro guardado da empresa — migration
+// idempotente; NULL = ainda não definido (a CEO lança na tela Financeiro).
+try { db.prepare('ALTER TABLE company_settings ADD COLUMN giro_opening_cents INTEGER').run(); } catch (e) {}
 const Router = require('./src/router');
 const auth = require('./src/auth');
 const { logAudit } = require('./src/audit');
@@ -1889,15 +1892,39 @@ router.get('/api/financial/cash-ledger', requireCapability('financial:read', (re
       JOIN kits k ON k.id = kc.kit_id
       JOIN resellers r ON r.id = k.reseller_id
       ORDER BY d.created_at DESC`).all();
-    sendJson(res, 200, { month: m, items, settlements, ignored });
+    // 🔄 CAIXA DE GIRO (pedido da CEO 08/01): "depois que eu pago a conta, quanto sobrou
+    // do dinheiro guardado pra girar?" — dinheiro QUE JA SE MOVEU DE FATOS:
+    //   + cofre inicial + recebimentos de acertos + 'receber' baixados no caderno
+    //   − compras de mercadoria (totais dos lotes, desde sempre) − 'pagar' baixados (inclusive saque)
+    // Nunca usa valor calculado/previsto — só caixa real. Lucro fica em OUTRO cartão.
+    const opening = (db.prepare('SELECT giro_opening_cents AS g FROM company_settings WHERE id = 1').get() || {}).g || 0;
+    const inLedger = db.prepare("SELECT COALESCE(SUM(amount_cents),0) t FROM cash_ledger WHERE direction = 'receber' AND status = 'pago'").get().t;
+    const received = db.prepare('SELECT COALESCE(SUM(amount_cents),0) t FROM receivable_payments').get().t;
+    const outLedger = db.prepare("SELECT COALESCE(SUM(amount_cents),0) t FROM cash_ledger WHERE direction = 'pagar' AND status = 'pago' AND description NOT LIKE '💸%'").get().t;
+    const saque     = db.prepare("SELECT COALESCE(SUM(amount_cents),0) t FROM cash_ledger WHERE direction = 'pagar' AND status = 'pago' AND description LIKE '💸%'").get().t;
+    const merch     = db.prepare('SELECT COALESCE(SUM(quantity_purchased * unit_cost_cents),0) t FROM stock_lots').get().t;
+    const money_in  = inLedger + received;
+    const money_out = outLedger + saque + merch;
+    const giro = {
+      abertura_cents: opening, entradas_cents: money_in, saidas_cents: money_out,
+      compras_meradoria_cents: merch, contas_pagas_cents: outLedger, saques_cents: saque,
+      recebimentos_cents: received, outros_entradas_cents: inLedger,
+      saldo_cents: opening + money_in - money_out,
+    };
+    sendJson(res, 200, { month: m, items, settlements, ignored, giro });
   } catch (e) { sendJson(res, 400, { error: e.message }); }
 }));
 
 router.post('/api/financial/cash-ledger', requireCapability('financial:write', async (req, res) => {
   try {
     const b = await readJsonBody(req);
-    const direction = String(b.direction || '') === 'receber' ? 'receber' : 'pagar';
-    const description = String(b.description || '').trim().slice(0, 120);
+    const dirRaw = String(b.direction || '');
+    // 'saque' respeita o CHECK antigo da tabela (só pagar/receber): vira um 'pagar'
+    // prefixado com 💸 — o giro separa os dois pelo prefixo, sem migração arriscada.
+    const isSaque = dirRaw === 'saque';
+    const direction = dirRaw === 'receber' ? 'receber' : 'pagar';
+    let description = String(b.description || '').trim().slice(0, 120);
+    if (isSaque && !description.startsWith('💸')) description = ('💸 ' + description).slice(0, 120);
     const amount = Math.round(Number(b.amount_cents));
     const dueRaw = String(b.due_month || '').trim();
     const dueMonth = /^\d{4}-\d{2}$/.test(dueRaw) ? dueRaw : new Date().toISOString().slice(0, 7);
@@ -1934,6 +1961,19 @@ router.post('/api/financial/cash-ledger/:id/delete', requireCapability('financia
     logAudit({ actorUserId: req.user.id, actorLabel: req.user.name, action: 'cash_ledger.delete', entityType: 'cash_ledger', entityId: id,
                details: { description: row.description, amount_cents: row.amount_cents } });
     sendJson(res, 200, { ok: true });
+  } catch (e) { sendJson(res, 400, { error: e.message }); }
+}));
+
+// Define (ou corrige) o dinheiro que já estava guardado da empresa ANTES do sistema.
+router.post('/api/financial/cash-ledger/opening', requireCapability('financial:write', async (req, res) => {
+  try {
+    const b = await readJsonBody(req);
+    if (b.amount_cents === undefined || b.amount_cents === null || String(b.amount_cents).trim() === '') return sendJson(res, 400, { error: 'informe o valor (use 0 para zerar a abertura)' });
+    const cents = Math.round(Number(b.amount_cents));
+    if (!Number.isFinite(cents) || cents < 0) return sendJson(res, 400, { error: 'valor inválido' });
+    db.prepare('INSERT INTO company_settings (id, giro_opening_cents) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET giro_opening_cents = excluded.giro_opening_cents').run(cents);
+    logAudit({ actorUserId: req.user.id, actorLabel: req.user.name, action: 'cash_ledger.opening_set', entityType: 'company_settings', entityId: 1, details: { giro_opening_cents: cents } });
+    sendJson(res, 200, { ok: true, abertura_cents: cents });
   } catch (e) { sendJson(res, 400, { error: e.message }); }
 }));
 
