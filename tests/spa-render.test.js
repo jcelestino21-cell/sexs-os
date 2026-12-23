@@ -238,3 +238,77 @@ test('modal "Registrar compra": produto novo aparece na hora e o botão ➕ disp
   assert.equal(item.unit_cost_cents, 1000);
   assert.equal(item.category, 'Géis');
 });
+// ───────────── 📆 tabela do CICLO: rodapé tem que ser a soma das linhas ─────────────
+/** O bloco da tabela do ciclo não é uma função isolada no SPA — extraímos por âncoras e
+ *  fechamos as chaves que ficam abertas (o bloco cai no meio de um if/else). */
+function cycleBlock() {
+  const start = html.indexOf("    var cf = cfData || { kits: [], totals: {} };");
+  assert.ok(start > -1, 'âncora do bloco do ciclo sumiu do index.html');
+  const endMark = "'</table></div>';";
+  const end = html.indexOf(endMark, start);
+  assert.ok(end > -1, 'fim da tabela do ciclo sumiu do index.html');
+  let b = html.slice(start, end + endMark.length);
+  b += '\n' + '}'.repeat(Math.max(0, (b.match(/\{/g) || []).length - (b.match(/\}/g) || []).length));
+  return b + '\nreturn cycleHtml;\n';
+}
+
+function renderCycle(cfData, storyData, mes) {
+  const sb = {
+    window: {}, console, Date, JSON, Math, String, Number, Array, Object, RegExp,
+    finPeriod: mes, ledgerMonth: mes, cfData, storyData,
+    f: (c) => 'R$' + ((c || 0) / 100).toFixed(2).replace('.', ','),
+    esc: (x) => String(x == null ? '' : x),
+  };
+  vm.createContext(sb);
+  return vm.runInContext('(function(){' + cycleBlock() + '\n})()', sb, { filename: 'ciclo' });
+}
+const reais = (h) => [...h.matchAll(/R\$([\d.]+,\d{2})/g)].map((m) => parseFloat(m[1].replace(/\./g, '').replace(',', '.')));
+
+test('📆 rodapé TOTAL do ciclo é a soma das linhas mostradas — kit de outro mês não entra', () => {
+  // Dois kits abertos: um fecha em dezembro, o outro em janeiro (caso real: Maira trocou
+  // de kit dia 22/12 e o #47 só fecha em janeiro). O endpoint devolve os dois com um
+  // `totals` único — se o rodapé usar cf.totals, dezembro mostra dinheiro de janeiro.
+  const cfData = {
+    kits: [
+      { kit_id: 40, reseller: 'Tainá', reseller_id: 4, status: 'entregue', commission_pct: 0.25, fechar_em: '2026-12',
+        qty_sold: 2, sold_informada_cents: 2382, sold_confirmada_cents: 0, giro_informado_cents: 790, giro_confirmado_cents: 0,
+        due_forecast_cents: 1787, due_confirmed_cents: 0, lucro_forecast_cents: 997, paid_cents: 0, pending_confirmed_cents: 0 },
+      { kit_id: 47, reseller: 'Maira', reseller_id: 8, status: 'entregue', commission_pct: 0.25, fechar_em: '2027-01',
+        qty_sold: 10, sold_informada_cents: 13989, sold_confirmada_cents: 2475, giro_informado_cents: 4654, giro_confirmado_cents: 825,
+        due_forecast_cents: 12348, due_confirmed_cents: 1856, lucro_forecast_cents: 6869, paid_cents: 0, pending_confirmed_cents: 1856 },
+    ],
+    totals: { sold_cents: 18846, due_forecast_cents: 14135, giro_cents: 6269, lucro_forecast_cents: 7866, paid_cents: 0, pending_cents: 1856 },
+  };
+  const story = { month: '2026-12', resellers: [] };
+
+  const dez = renderCycle(JSON.parse(JSON.stringify(cfData)), JSON.parse(JSON.stringify(story)), '2026-12');
+  const jan = renderCycle(JSON.parse(JSON.stringify(cfData)), JSON.parse(JSON.stringify(story)), '2027-01');
+  assert.ok(dez.includes('Kit') && dez.includes('#40'), 'dezembro lista o kit que fecha em dezembro');
+  assert.ok(!dez.includes('#47'), 'dezembro NÃO lista o kit que fecha em janeiro: ' + dez.slice(0, 120));
+  const td = reais(dez.split('TOTAL')[1] || '');
+  const tj = reais(jan.split('TOTAL')[1] || '');
+  assert.equal(td[0], 23.82, `rodapé de dezembro = R$23,82 (a linha mostrada), veio ${td[0]}`);
+  assert.equal(tj[0], 164.64, `rodapé de janeiro = R$164,64, veio ${tj[0]}`);
+  assert.equal(Math.round((td[0] + tj[0]) * 100), cfData.totals.sold_cents, 'os dois meses juntos dão o total do endpoint — nada se perdeu no filtro');
+});
+
+test('📆 menina com REAL no mês não aparece 2×: o kit novo fica só no mês dele, e o rodapé idem', () => {
+  // caso real de dezembro: Gizelle fechou o #35 (REAL) e o kit novo #44 fecha em janeiro.
+  const kit44 = { kit_id: 44, reseller: 'Gizelle', reseller_id: 6, status: 'entregue', commission_pct: 0.25, fechar_em: '2027-01',
+    qty_sold: 2, sold_informada_cents: 5000, sold_confirmada_cents: 0, giro_informado_cents: 1600, giro_confirmado_cents: 0,
+    due_forecast_cents: 3750, due_confirmed_cents: 0, lucro_forecast_cents: 3400, paid_cents: 0, pending_confirmed_cents: 0 };
+  const cfData = { kits: [JSON.parse(JSON.stringify(kit44))], totals: { sold_cents: 5000, due_forecast_cents: 3750, giro_cents: 1600, lucro_forecast_cents: 3400 } };
+  const story = () => ({ month: '2026-12', resellers: [{ reseller_id: 6, reseller: 'Gizelle', renovada: true, next: { kit_id: 44, fecha_em: '2027-01' },
+    closed: [{ kit_id: 35, closed_at: '2026-12-22 18:10:31', revenue_cents: 12925, commission_cents: 3231, due_cents: 9694, cogs_cents: 3834, gross_profit_cents: 5860, paid_cents: 9694, pending_cents: 0 }] }] });
+
+  const dez = renderCycle(JSON.parse(JSON.stringify(cfData)), story(), '2026-12');
+  assert.ok(dez.includes('Gizelle') && dez.includes('REAL'), 'a linha REAL dela aparece');
+  assert.ok(dez.includes('🔁 renovada — kit #44 fecha 01/2027'), 'renovação diz o mês do kit novo');
+  assert.equal((dez.match(/Gizelle/g) || []).length, 1, 'a menina aparece UMA vez em dezembro: ' + (dez.match(/Gizelle/g) || []).length);
+  assert.equal(Math.round(reais(dez.split('TOTAL')[1])[0] * 100), 12925, 'rodapé de dezembro = só o REAL dela');
+
+  const jan = renderCycle(JSON.parse(JSON.stringify(cfData)), story(), '2027-01');
+  assert.ok(jan.includes('#44'), 'em janeiro o kit novo aparece como previsão');
+  assert.ok(!jan.includes('REAL — ') && !jan.includes('fechou 2026-12-22'), 'o fechamento de dezembro não migra pra janeiro');
+  assert.equal(Math.round(reais(jan.split('TOTAL')[1])[0] * 100), 5000, 'rodapé de janeiro = os R$50,00 do kit #44');
+});

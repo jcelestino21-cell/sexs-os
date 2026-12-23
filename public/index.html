@@ -2278,7 +2278,6 @@ async function renderFinancial() {
       cycleHtml += '<div style="padding:12px;color:var(--t3);font-size:12px">Nenhum kit em aberto nem fechado neste mês — bom momento pra montar os kits do novo ciclo.</div>';
     } else {
       var fora = window.__cfFora || [];
-      var cft = cf.totals || {};
       var fechados = {}; story.forEach(function(r){ (r.closed||[]).forEach(function(c){ fechados[c.kit_id]=1; if(r.reseller_id) fechados['r'+r.reseller_id]=1; }); });
       var dup = cycleKits.filter(function(r){ return fechados[r.kit_id] || fechados['r'+r.reseller_id]; });
       cycleKits = cycleKits.filter(function(r){ return !(fechados[r.kit_id] || fechados['r'+r.reseller_id]); });
@@ -2296,6 +2295,18 @@ async function renderFinancial() {
           '<td style="text-align:right;font-weight:700;color:var(--ac)">' + f(c.gross_profit_cents) + '</td>' +
           '<td style="text-align:left;font-size:11px">' + ren + '</td></tr>';
       }).join('');
+      // 👇 Rodapé = soma das linhas que ela está vendo. cf.totals vem do endpoint com TODOS os
+      // kits abertos (de todo mês), então em dezembro o TOTAL mostrava R$454,95 enquanto as
+      // linhas davam R$126,60 — os R$328,35 dos kits que fecham em janeiro estavam dentro
+      // (CEO 23/12). Rodapé que não bate com a própria tabela é o que ela não aceita.
+      var cft = (function(){ var a = { sold_cents:0, due_forecast_cents:0, giro_cents:0, lucro_forecast_cents:0 };
+        cycleKits.forEach(function(r){
+          a.sold_cents += (r.sold_confirmada_cents||0) + (r.sold_informada_cents||0);
+          a.due_forecast_cents += (r.due_forecast_cents||0);
+          a.giro_cents += (r.giro_confirmado_cents||0) + (r.giro_informado_cents||0);
+          a.lucro_forecast_cents += (r.lucro_forecast_cents||0);
+        });
+        return a; })();
       var openRows = cycleKits.map(function(r){
         var vendido=r.sold_confirmada_cents+r.sold_informada_cents; var giro=r.giro_confirmado_cents+r.giro_informado_cents;
         return '<tr><td style="text-align:left"><b>' + esc(r.reseller) + '</b> <span style="color:var(--t3);font-size:10px">segura ' + Math.round(r.commission_pct*100) + '%</span></td>' +
