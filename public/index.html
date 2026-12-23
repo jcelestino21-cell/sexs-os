@@ -2357,24 +2357,48 @@ async function renderFinancial() {
     // 🔄 Cartão do caixa de giro — o número que ela pediu em 08/01: "paguei a conta,
     // quanto sobrou do dinheiro guardado pra girar?" Sempre mostra a conta aberta.
     var g = led.giro;
-    var giroHtml = '';
+    var dinheiroHtml = '';
     if (g) {
       var saldoG = g.saldo_cents;
-      var setG = function(){ var v = (document.getElementById('lg-abertura') || {}).value; if (v === undefined) return; var c = Math.round(parseFloat(String(v).replace(',', '.')) * 100); if (!isFinite(c) || c < 0) return toast('valor inválido'); api('/api/financial/cash-ledger/opening', { method: 'POST', body: JSON.stringify({ amount_cents: c }) }).then(function(){ toast('Abertura do cofre salva 💰', 'ok'); renderFinancial(); }).catch(function(e){ toast('Erro: ' + e.message); }); };
+      var setG = function(){ var v = (document.getElementById('lg-abertura') || {}).value; if (v === undefined) return; var c = Math.round(parseFloat(String(v).replace(',', '.')) * 100); if (!isFinite(c) || c < 0) return toast('valor inválido'); api('/api/financial/cash-ledger/opening', { method: 'POST', body: JSON.stringify({ amount_cents: c }) }).then(function(){ toast('abertura salva ✓'); renderFinancial(); }).catch(function(e){ toast(e.message); }); };
       window.__setGiroOpening = setG;
-      giroHtml = '<div style="background:var(--p2);border:1px solid var(--bd);border-left:4px solid ' + ((g.bolso_giro_cents || 0) < 0 ? '#f87171' : '#34d399') + ';border-radius:var(--r2);padding:12px 14px;margin-bottom:12px">' +
-        '<div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:6px">' +
-          '<span style="font-size:11px;text-transform:uppercase;letter-spacing:1px;color:var(--t3)">🎒 Bolsos do dinheiro de ' + ((g.periodo_mes || '').split('-').reverse().join('/') || '—') + '</span>' +
-          '<span style="display:flex;gap:14px;align-items:baseline"><span style="font-size:10px;color:var(--t3)">🔄 giro</span><b style="font-size:18px;color:' + ((g.bolso_giro_cents || 0) < 0 ? '#f87171' : '#34d399') + '">' + f(g.bolso_giro_cents || 0) + '</b><span style="font-size:10px;color:var(--t3)">📈 lucro</span><b style="font-size:18px;color:' + ((g.bolso_lucro_cents || 0) < 0 ? '#f87171' : '#a78bfa') + '">' + f(g.bolso_lucro_cents || 0) + '</b></span>' +
+      var mesLinha = (g.periodo_mes || '').split('-').reverse().join('/') || '—';
+      var ln = function(rot, valor, cor, sinal) {
+        return '<div style="display:flex;justify-content:space-between;gap:12px;padding:3px 0;font-size:12.5px">' +
+          '<span style="color:var(--t2)">' + (sinal === '-' ? '<span style="color:var(--dg)">−</span> ' : sinal === '+' ? '<span style="color:#4ade80">+</span> ' : '') + rot + '</span>' +
+          '<b style="color:' + (cor || 'var(--t1)') + ';white-space:nowrap">' + f(valor || 0) + '</b></div>';
+      };
+      var dEnt = (g.recebimentos_cents || 0) + (g.outros_entradas_cents || 0);
+      var dCom = g.comissoes_pagas_cents || 0, dDesp = g.despesas_do_mes_cents || 0, dSaq = g.saques_cents || 0;
+      var dSobra = g.sobrou_caixa_mes_cents || 0, dGiro = g.divisao_giro_cents || 0, dLucro = g.divisao_lucro_cents || 0;
+      var pct = dSobra > 0 ? Math.max(0, Math.min(100, Math.round(dGiro * 100 / dSobra))) : 0;
+      dinheiroHtml = '<div class="panel" style="margin-bottom:16px">' +
+        '<div class="st" style="margin-top:0">🧮 Dinheiro de ' + mesLinha +
+          '<span style="font-weight:400;font-size:11px;color:var(--t3)"> · uma conta só, do dia 1 ao último dia do mês</span></div>' +
+        '<div style="max-width:520px">' +
+          ln('Recebemos das vendas dos kits fechados', g.recebimentos_cents, 'var(--t1)', '+') +
+          (g.outros_entradas_cents ? ln('Outras entradas no caixa', g.outros_entradas_cents, 'var(--t1)', '+') : '') +
+          ln('Comissões pagas às meninas', dCom, 'var(--dg)', '-') +
+          ln('Despesas do mês (contas pagas)', dDesp, 'var(--dg)', '-') +
+          (dSaq ? ln('Meu saque (vai pro bolso, não é despesa)', dSaq, 'var(--dg)', '-') : '') +
+          '<div style="display:flex;justify-content:space-between;gap:12px;padding:6px 0 2px;margin-top:4px;border-top:2px solid var(--ac);font-size:14px">' +
+            '<b>Sobrou no caixa</b><b style="color:' + (dSobra < 0 ? '#f87171' : 'var(--ac)') + '">' + f(dSobra) + '</b></div>' +
+          '<div style="height:12px;border-radius:6px;overflow:hidden;display:flex;margin:8px 0 6px;background:var(--p3)">' +
+            '<div style="width:' + pct + '%;background:#4ade80"></div><div style="flex:1;background:var(--ac)"></div></div>' +
+          ln('🔄 Giro — tem que voltar em produto (custo do que saiu)', dGiro, '#4ade80') +
+          ln('📈 Lucro — é seu', dLucro, 'var(--ac)') +
         '</div>' +
-        '<div style="font-size:11.5px;color:var(--t3);margin-top:4px">🔄 bolso do giro: cofre ' + f(g.abertura_cents) + ' + vendas recebidas ' + f(g.recebimentos_cents || 0) + ' + outras entradas ' + f(g.outros_entradas_cents || 0) + ' − contas do giro ' + f(g.contas_pagas_cents) +
-          ((g.fixas_do_giro_cents || 0) > 0 ? ' − <b>contas pagas 🔄 ' + f(g.fixas_do_giro_cents) + '</b>' : '') +
-          ((g.fixas_do_lucro_cents || 0) > 0 ? ' (sendo ' + f(g.fixas_do_lucro_cents) + ' do lucro →)' : '') +
-          ' &nbsp;|&nbsp; 📈 bolso do lucro: − saques ' + f(g.saques_cents) + ' − contas do lucro ' + f(g.contas_do_lucro_cents || 0) +
-          ((g.fixas_do_lucro_cents || 0) > 0 ? ' − <b>contas pagas 📈 ' + f(g.fixas_do_lucro_cents) + '</b>' : '') + ((g.trazido_giro_cents || g.trazido_lucro_cents) ? ' &nbsp;⟲&nbsp; veio dos meses anteriores: 🔄 ' + f(g.trazido_giro_cents || 0) + ' · 📈 ' + f(g.trazido_lucro_cents || 0) : '') + ' 🛒 ' + f(g.virou_produto_cents || 0) + ' em produto deste mês NÃO é despesa — virou estoque 🧊' + '</div>' +
-        (g.parado_total_cents !== undefined ? '<div style="font-size:11.5px;margin-top:4px">🧊 Giro parado em mercadoria: <b>' + f(g.parado_total_cents) + '</b> <span style="color:var(--t3)">(nas bolsas ' + f(g.em_bolsas_cents) + ' · ' + g.unidades_bolsas + ' un · no depósito ' + f(g.em_deposito_cents) + ' · ' + g.unidades_deposito + ' un) — isso vira caixa (venda) ou volta pra você (devolução)</span></div>' : '') +
-        '<div style="display:flex;gap:6px;margin-top:8px;align-items:center;flex-wrap:wrap"><span style="font-size:11px;color:var(--t3)">já tinha no cofre da empresa:</span><input id="lg-abertura" type="number" step="0.01" min="0" placeholder="R$ 0,00" value="' + (g.abertura_cents ? (g.abertura_cents / 100).toFixed(2).replace('.', ',') : '') + '" style="width:110px;padding:4px 6px"><button class="btn-sm" onclick="__setGiroOpening()">salvar</button><span style="font-size:10.5px;color:var(--t3)">· lucro é cartão à parte — saque não muda lucro</span></div>' +
-      '</div>';
+        '<div style="font-size:11.5px;color:var(--t3);margin-top:8px">' +
+          '🎒 no bolso hoje: 🔄 ' + f(g.bolso_giro_cents || 0) + ' · 📈 ' + f(g.bolso_lucro_cents || 0) + ' · total ' + f(saldoG) +
+          (g.abertura_cents ? ' &nbsp;(cofre ' + f(g.abertura_cents) + ')' : '') +
+          ((g.trazido_giro_cents || g.trazido_lucro_cents) ? ' &nbsp;⟲&nbsp; veio de antes: 🔄 ' + f(g.trazido_giro_cents || 0) + ' · 📈 ' + f(g.trazido_lucro_cents || 0) : '') +
+        '</div>' +
+        '<div style="font-size:11.5px;color:var(--t3);margin-top:4px">🛒 ' + f(g.virou_produto_cents || 0) + ' em produto neste mês NÃO é despesa — virou estoque' +
+          (g.parado_total_cents !== undefined ? ' · 🧊 parado no produto hoje: <b>' + f(g.parado_total_cents) + '</b> (bolsas ' + f(g.em_bolsas_cents) + ' · depósito ' + f(g.em_deposito_cents) + ')' : '') + '</div>' +
+        (dSobra < 0 ? '<div style="font-size:11.5px;color:#f87171;margin-top:4px">⚠ neste mês saiu mais do que entrou — a "sobra" está negativa, então o giro a repor não tem caixa ainda.</div>' : '') +
+        (dLucro < 0 ? '<div style="font-size:11.5px;color:#ffa500;margin-top:4px">⚠ o custo do produto que saiu (' + f(dGiro) + ') é maior do que sobrou: faltam ' + f(-dLucro) + ' para repor o giro.</div>' : '') +
+        '<div style="display:flex;gap:6px;margin-top:8px;align-items:center;flex-wrap:wrap"><span style="font-size:11px;color:var(--t3)">já tinha no cofre da empresa:</span><input id="lg-abertura" type="number" step="0.01" min="0" placeholder="R$ 0,00" value="' + (g.abertura_cents ? (g.abertura_cents / 100).toFixed(2).replace('.', ',') : '') + '" style="width:120px;padding:5px" /><button class="btn-sm" onclick="window.__setGiroOpening()">salvar</button></div>' +
+        '</div>';
     }
     var pixChipHtml = '';
     try {
@@ -2388,7 +2412,7 @@ async function renderFinancial() {
       }
     } catch(e) {}
     var ledgerHtml = '<div class="panel" style="margin-bottom:16px">' +
-      '<div class="st" style="margin-top:0">📒 Caderno do ' + monthCur.split('-').reverse().join('/') + '<span style="font-weight:400;font-size:11px;color:var(--t3)"> · o que ficou de meses anteriores continua aqui até você dar baixa</span></div>' + giroHtml +
+      '<div class="st" style="margin-top:0">📒 Caderno do ' + monthCur.split('-').reverse().join('/') + '<span style="font-weight:400;font-size:11px;color:var(--t3)"> · o que ficou de meses anteriores continua aqui até você dar baixa</span></div>' +
       '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px;align-items:center">' +
         '<input id="lg-desc" placeholder="ex.: imposto DAS / brinde revendedoras" style="flex:2;min-width:160px" />' +
         '<input id="lg-val" type="number" step="0.01" min="0.01" placeholder="R$" style="flex:1;min-width:80px" />' +
@@ -2430,13 +2454,6 @@ async function renderFinancial() {
         (pd > 0 ? '<span>🔴 PERDAS: <b style="color:var(--dg)">' + pd + '%</b></span>' : '') +
         '<span>🟠 LUCRO: <b style="color:var(--ac)">' + lu + '%</b></span></div>';
     }
-    var acertoHtml = '<div class="panel" style="margin-bottom:16px">' +
-      '<div class="st" style="margin-top:0">🧮 Como o dinheiro se divide<span style="font-weight:400;font-size:11px;color:var(--t3)"> · ' + (s.periodo && s.periodo !== 'acumulado' ? (/^\d{4}$/.test(String(s.periodo)) ? 'ano ' + esc(String(s.periodo)) : esc(String(s.periodo))) : 'tudo que já fechou') + '</span></div>' +
-      '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px">' +
-      miniCard('💵 Recebi das vendas', f(recebidoAcerto), 'o que chegou depois das meninas segurarem a comissão', 'var(--t1)') +
-      miniCard('🔄 GIRO — repor estoque', f(giroCents), 'custo do que vendeu: essa parte volta como produto', '#4ade80') +
-      miniCard('📈 LUCRO — é seu', f(lucroCents), 'o que sobra do giro e das perdas (despesas fixas vêm depois)', 'var(--ac)') +
-      '</div>' + barra + '</div>';
     
     var cardsHtml = '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-bottom:20px">' +
       '<div style="background:var(--p2);padding:16px;border-radius:var(--r2);border:1px solid var(--bd)">' +
@@ -2520,7 +2537,7 @@ async function renderFinancial() {
       '• <b>Caixa</b>: só entra dinheiro quando a revendedora paga o que vendeu' +
       '</div></div>';
 
-    v.innerHTML = filterHtml + cycleHtml + ledgerHtml + acertoHtml + comissaoHtml + fixedHtml + infoHtml;
+    v.innerHTML = filterHtml + cycleHtml + ledgerHtml + dinheiroHtml + comissaoHtml + fixedHtml + infoHtml;
   } catch(e) { v.innerHTML = '<div class="panel"><div class="empty">'+esc(e.message)+'</div></div>'; }
 }
 

@@ -1990,6 +1990,9 @@ router.get('/api/financial/cash-ledger', requireCapability('financial:read', (re
     let rpCols = [];
     try { rpCols = db.prepare('PRAGMA table_info(receivable_payments)').all().map((c) => c.name); } catch (e) {}
     const rpDate = rpCols.indexOf('paid_at') >= 0 ? 'COALESCE(paid_at, created_at)' : 'created_at';
+    let cpCols = [];
+    try { cpCols = db.prepare('PRAGMA table_info(commission_payments)').all().map((c) => c.name); } catch (e) {}
+    const cpDate = cpCols.indexOf('paid_at') >= 0 ? 'COALESCE(paid_at, created_at)' : 'created_at';
     // UMA função para todas as somas da janela — assim nenhuma query esquece o teto do mês
     const janela = (a, b) => ({
       inLedger:   db.prepare("SELECT COALESCE(SUM(amount_cents),0) t FROM cash_ledger WHERE direction = 'receber' AND status = 'pago' AND COALESCE(paid_at, created_at) >= ? AND COALESCE(paid_at, created_at) < ?").get(a, b).t,
@@ -2000,9 +2003,12 @@ router.get('/api/financial/cash-ledger', requireCapability('financial:read', (re
       merch:      db.prepare('SELECT COALESCE(SUM(quantity_purchased * unit_cost_cents),0) t FROM stock_lots WHERE created_at >= ? AND created_at < ?').get(a, b).t,
       fixas:      db.prepare('SELECT COALESCE(SUM(e.amount_cents),0) t FROM fixed_expense_payments p JOIN fixed_expenses e ON e.id = p.fixed_expense_id WHERE p.paid_at >= ? AND p.paid_at < ?').get(a, b).t,
       fixasLucro: db.prepare("SELECT COALESCE(SUM(e.amount_cents),0) t FROM fixed_expense_payments p JOIN fixed_expenses e ON e.id = p.fixed_expense_id WHERE p.pool = 'lucro' AND p.paid_at >= ? AND p.paid_at < ?").get(a, b).t,
+      // 🤝 comissão PAGA de fato às meninas (dinheiro que saiu pelo Pix). Antes isso não
+      // entrava em bolso nenhum: a tela dizia 'sobra' um dinheiro que já tinha ido embora.
+      comissoes: db.prepare('SELECT COALESCE(SUM(amount_cents),0) t FROM commission_payments WHERE ' + cpDate + ' >= ? AND ' + cpDate + ' < ?').get(a, b).t,
     });
     const J = janela(de, ate);
-    const { inLedger, received, outLedger, outLucro, saque, merch, fixas, fixasLucro } = J;
+    const { inLedger, received, outLedger, outLucro, saque, merch, fixas, fixasLucro, comissoes } = J;
     const merchHist = db.prepare('SELECT COALESCE(SUM(quantity_purchased * unit_cost_cents),0) t FROM stock_lots').get().t;
     // 🧊 o que veio dos meses anteriores (dentro do período controlado) é saldo que CHEGA,
     // não mês somado dentro do movimento: aparece numa linha separada do card.
@@ -2010,16 +2016,27 @@ router.get('/api/financial/cash-ledger', requireCapability('financial:read', (re
     // 🛒 compra de MERCADORIA não sai dos bolsos (CEO 08/01: "esses 657,09 não precisa
     // calcular, eles são produto, é estoque — não tem nada a ver com acerto, giro, lucro
     // nem despesa"). O dinheiro vira 🧊 estoque e aparece no cartão do giro parado.
-    const trazidoGiro  = J0 ? (J0.inLedger + J0.received - J0.outLedger - (J0.fixas - J0.fixasLucro)) : 0;
+    const trazidoGiro  = J0 ? (J0.inLedger + J0.received - J0.outLedger - (J0.fixas - J0.fixasLucro) - J0.comissoes) : 0;
     const trazidoLucro = J0 ? (-(J0.outLucro + J0.saque + J0.fixasLucro)) : 0;
     const money_in  = inLedger + received;
     const fixasGiro = fixas - fixasLucro;
-    const money_out = outLedger + outLucro + saque + fixas;
+    const money_out = outLedger + outLucro + saque + fixas + comissoes;
+    // 🧮 UM CARTÃO SÓ (CEO 08/01): "o cálculo é básico — as comissões que recebemos no mês
+    // dos kits fechados, as comissões que pagamos, o lucro, o giro e as despesas mensais".
+    // sobra = entrou − comissões pagas − despesas − saque; e a sobra se divide em
+    // 🔄 o custo do produto que saiu (tem que voltar em estoque) + 📈 o que é dela.
+    const custoSaida = db.prepare("SELECT COALESCE(SUM(cost_of_goods_sold_cents),0) t FROM kit_closures WHERE strftime('%Y-%m', created_at) = ?").get(mesCaixa).t;
+    const perdasMes  = db.prepare("SELECT COALESCE(SUM(write_off_cost_cents),0) t FROM kit_closures WHERE strftime('%Y-%m', created_at) = ?").get(mesCaixa).t;
+    const despesasMes = fixas + outLedger + outLucro;
+    const sobraMes = money_in - comissoes - despesasMes - saque;
     const giro = {
       abertura_cents: opening, entradas_cents: money_in, saidas_cents: money_out,
       compras_meradoria_cents: merch, contas_pagas_cents: outLedger, fixas_pagas_cents: fixas, fixas_do_lucro_cents: fixasLucro, saques_cents: saque,
       recebimentos_cents: received, outros_entradas_cents: inLedger, fixas_do_giro_cents: fixasGiro,
       virou_produto_cents: merch,
+      comissoes_pagas_cents: comissoes, despesas_do_mes_cents: despesasMes,
+      sobrou_caixa_mes_cents: sobraMes, custo_produto_saiu_cents: custoSaida, perdas_mes_cents: perdasMes,
+      divisao_giro_cents: custoSaida, divisao_lucro_cents: sobraMes - custoSaida,
       saldo_cents: opening + trazidoGiro + trazidoLucro + money_in - money_out,
       periodo_mes: mesCaixa, janela_de: de, janela_ate: ate,
       trazido_giro_cents: trazidoGiro, trazido_lucro_cents: trazidoLucro,
@@ -2030,7 +2047,7 @@ router.get('/api/financial/cash-ledger', requireCapability('financial:read', (re
     // mercadoria não CONSOME o giro — ela TRANSFORMA caixa em produto (o valor volta a
     // existir como 'giro parado', mais abaixo). Assim o número para de mentir sobre
     // dinheiro que saiu antes de o sistema existir.
-    giro.bolso_giro_cents  = opening + trazidoGiro + money_in - outLedger - fixasGiro;
+    giro.bolso_giro_cents  = opening + trazidoGiro + money_in - outLedger - fixasGiro - comissoes;
     giro.bolso_lucro_cents = trazidoLucro - (outLucro + saque + fixasLucro);
     // 🧊 GIRO PARADO (pedido da CEO 08/01: "o que existe é faturamento, lucro e giro") —
     // as mercadorias que ainda não viraram dinheiro, a PREÇO DE CUSTO (mesma média
