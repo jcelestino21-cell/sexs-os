@@ -1869,6 +1869,58 @@ router.post('/api/financial/receivable-payments/:id/delete', requireCapability('
 // até a CEO dar baixa) + o que foi baixado dentro do próprio mês. E as pendências reais de
 // acerto dos kits encerrados (o devido do fechamento − repassamentos lançados), que o
 // sistema calcula sozinho — ex.: "Flávia ainda não me passou o valor do mês anterior".
+// 📖 HISTÓRIA DO MÊS por revendedora (CEO 08/01): cada menina em UMA linha contando
+// 'fechou aqui → valor REAL → renovou → previsão do kit novo'. Fechou em dezembro? Vive
+// em dezembro pra sempre, com o definitivo; o kit renovado (entrega+30) já nasce como
+// previsão do mês em que vai fechar. Nada de mês somando com mês.
+router.get('/api/admin/month-story', requireAuth((req, res) => {
+  try {
+    const { weightedAverageCostCents } = require('./src/costCalc');
+    const url = new URL(req.url, 'http://local');
+    let m = String(url.searchParams.get('month') || '').trim();
+    if (!/^\d{4}-\d{2}$/.test(m)) m = new Date().toISOString().slice(0, 7);
+    const closeMonth = (iso) => { if (!iso) return m; const d = new Date(String(iso).replace(' ', 'T') + 'Z'); d.setDate(d.getDate() + 30); return d.toISOString().slice(0, 7); };
+    const salesQ = db.prepare(`SELECT ks.status, ks.quantity, ks.unit_price_cents, ki.product_id FROM kit_sales ks JOIN kit_items ki ON ki.id = ks.kit_item_id WHERE ki.kit_id = ? AND ks.status IN ('informada','confirmada')`);
+    const paidQ = db.prepare('SELECT COALESCE(SUM(amount_cents),0) AS paid FROM receivable_payments WHERE kit_id = ?');
+    const forecast = (kitId, commissionPct) => {
+      let soldI = 0, soldC = 0, giro = 0, qty = 0;
+      for (const sale of salesQ.all(kitId)) {
+        const valor = sale.quantity * sale.unit_price_cents;
+        giro += Math.round(sale.quantity * weightedAverageCostCents(sale.product_id));
+        if (sale.status === 'confirmada') soldC += valor; else soldI += valor;
+        qty += sale.quantity;
+      }
+      const dueAll = Math.round((soldC + soldI) * (1 - commissionPct));
+      return { kit_id: kitId, qty_sold: qty, sold_informada_cents: soldI, sold_confirmada_cents: soldC, giro_cents: giro, due_forecast_cents: dueAll, lucro_forecast_cents: dueAll - giro };
+    };
+    const closures = db.prepare(`SELECT kc.*, k.reseller_id, k.id AS kit_id FROM kit_closures kc JOIN kits k ON k.id = kc.kit_id WHERE strftime('%Y-%m', kc.created_at) = ? ORDER BY k.reseller_id`).all(m);
+    const openKits = db.prepare(`SELECT k.id, k.reseller_id, k.status, k.delivered_at, k.created_at, COALESCE(r.commission_pct, 0.30) AS commission_pct FROM kits k JOIN resellers r ON r.id = k.reseller_id WHERE k.status IN ('entregue','aguardando_fechamento') ORDER BY k.id DESC`).all();
+    const byReseller = new Map();
+    const ensure = (rid, name) => { if (!byReseller.has(rid)) byReseller.set(rid, { reseller_id: rid, reseller: name, closed: [], next: null, next_status: null }); return byReseller.get(rid); };
+    for (const c of closures) {
+      const rn = db.prepare('SELECT name FROM resellers WHERE id = ?').get(c.reseller_id);
+      const row = ensure(c.reseller_id, rn ? rn.name : null);
+      const paid = paidQ.get(c.kit_id).paid;
+      row.closed.push({ kit_id: c.kit_id, closed_at: c.created_at, revenue_cents: c.total_sold_confirmed_cents, commission_cents: c.total_commission_cents, due_cents: c.total_due_to_sexs_cents, cogs_cents: c.cost_of_goods_sold_cents, gross_profit_cents: c.gross_profit_cents, paid_cents: paid, pending_cents: Math.max(0, c.total_due_to_sexs_cents - paid) });
+    }
+    for (const k of openKits) {
+      const rn = db.prepare('SELECT name FROM resellers WHERE id = ?').get(k.reseller_id);
+      const row = ensure(k.reseller_id, rn ? rn.name : null);
+      if (row.next) continue; // o kit mais novo já ficou por cima
+      const fm = closeMonth(k.delivered_at || k.created_at);
+      const fc = forecast(k.id, k.commission_pct);
+      row.next = Object.assign(fc, { fecha_em: fm, status: k.status });
+      row.next_status = k.status;
+    }
+    // meninas que fecharam mês passado mas ainda não renovaram aparecem só com o real
+    const rowsOut = Array.from(byReseller.values()).filter(r => r.closed.length || r.next).map(r => {
+      if (r.next && r.closed.length) r.renovada = true; // 👉 no mês do fechamento dela já existe kit novo na rua
+      return r;
+    }).sort((a, b) => String(a.reseller || '').localeCompare(String(b.reseller || '')));
+    sendJson(res, 200, { month: m, resellers: rowsOut });
+  } catch (e) { sendJson(res, 400, { error: e.message }); }
+}, { roles: ['ceo'] }));
+
 router.get('/api/financial/cash-ledger', requireCapability('financial:read', (req, res) => {
   try {
     try { db.prepare("ALTER TABLE cash_ledger ADD COLUMN source_pool TEXT NOT NULL DEFAULT 'giro'").run(); } catch (e) {}
