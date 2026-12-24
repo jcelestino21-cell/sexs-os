@@ -2272,7 +2272,9 @@ function girlCardHtml(p) {
     '<div style="display:flex;align-items:center;gap:8px">' +
       '<b style="font-size:15px">' + esc(p.name) + '</b>' +
       '<span style="font-size:10px;color:' + (p.status === 'ativa' ? '#4ade80' : 'var(--dg)') + '">' + (p.status === 'ativa' ? '✅ ativa' : '❌ ' + esc(p.status)) + '</span>' +
-      (p.due_open_cents > 0 ? '<span style="font-size:10px;color:#ffa500;margin-left:auto">deve ' + fmt(p.due_open_cents) + '</span>' : '') +
+      (p.due_open_cents > 0 ? '<span style="font-size:10px;color:#ffa500;margin-left:auto">deve ' + fmt(p.due_open_cents) + '</span>'
+        : p.dismissed_n ? '<span style="font-size:10px;color:var(--t3);margin-left:auto">nada em aberto ✓ · ' + fmt(p.dismissed_cents) + ' dispensado</span>'
+        : '<span style="font-size:10px;color:#4ade80;margin-left:auto">nada em aberto ✓</span>') +
     '</div>' +
     '<div style="font-size:11.5px;color:var(--t3);margin-top:4px">' + kitTxt + '</div>' +
     '<div style="font-size:12px;margin-top:6px">' + (p.kit_id ? ('📦 <b>' + p.units_in_hand + '</b> na mão = ' + fmt(p.value_in_hand_cents) + ' · 🧾 lançado ' + fmt((p.sold_in_kit_cents||0) + (p.informed_in_kit_cents||0)) +
@@ -2299,6 +2301,7 @@ function girlProfileHtml() {
     ' <span style="font-weight:400;font-size:12px;color:var(--t3)">· ' + (kit ? ('kit #' + kit.id + ' (ciclo ' + kit.cycle_number + ')') : 'sem kit aberto') + '</span>' +
     '<button class="btn-sm" style="margin-left:10px" onclick="editGirl(' + g.id + ')">✏️ Editar dados</button>' +
     (kit && items.some(function(i){ return i.quantity_available > 0; }) ? '<button class="btn-sm ok" style="margin-left:6px" onclick="openTransfer(' + kit.id + ')">🔄 Transferir produto pra outra</button>' : '') +
+    (kit ? '<button class="btn-sm" style="margin-left:6px" onclick="addGirlItem(' + kit.id + ')">➕ Acrescentar produto</button>' : '') +
     '</div>' + dados;
 
   if (!kit) {
@@ -2339,7 +2342,9 @@ function girlProfileHtml() {
           '<td style="text-align:center;font-size:11.5px">' + String(h.closed_at || '').slice(0, 10) + '</td>' +
           '<td style="text-align:right">' + fmt(h.total_sold_confirmed_cents) + '</td>' +
           '<td style="text-align:right;color:#4ade80">' + fmt(h.paid_cents) + '</td>' +
-          '<td style="text-align:right;color:' + (h.open_cents > 0 ? '#f87171' : '#4ade80') + '">' + (h.open_cents > 0 ? fmt(h.open_cents) : 'quitado ✓') + '</td></tr>';
+          '<td style="text-align:right;color:' + (h.open_cents > 0 ? '#f87171' : '#4ade80') + '">' + (h.open_cents > 0 ? fmt(h.open_cents)
+              : h.dismissed_reason ? 'dispensada ✓' : 'quitado ✓') + '</td></tr>' +
+          (h.dismissed_reason ? '<tr><td colspan="5" style="font-size:11px;color:var(--t3);padding:0 0 6px">↳ você marcou como não devido: ' + esc(h.dismissed_reason) + ' (' + String(h.dismissed_at || '').slice(0, 10) + ')</td></tr>' : '');
       }).join('') + '</table>';
   }
   var outras = (d.candidates || []).filter(function(c){ return c.reseller_id !== g.id; });
@@ -2393,6 +2398,61 @@ function editGirl(id) {
       var l = await api('/api/admin/reseller-profiles'); GIRLS.list = l.profiles || []; drawGirls();
     } catch (e) { toast('Erro: ' + e.message); }
   };
+}
+
+// ➕ ACRESCENTAR PRODUTO NUM KIT JÁ EM ANDAMENTO (CEO 23/12): "habilita que eu consiga
+// acrescentar itens em kits já em andamento — a Maira acabou de vir buscar produtos porque
+// o kit dela já tá acabando". A rota já fazia isso (é o mesmo acréscimo que baixa o estoque
+// físico e credita na mão dela); faltava o botão aqui. A tela mostra quanto tem livre pra
+// ela não escolher o que não tem.
+function addGirlItem(kitId) {
+  var d = GIRLS.data; if (!d || !d.open_kit) return toast('Ela precisa de um kit aberto.');
+  api('/api/products').then(function(res){
+    var ps = (res.products || []).filter(function(p){ return p.active !== 0; });
+    ps.sort(function(a,b){ return String(a.name).localeCompare(String(b.name)); });
+    if (!ps.length) return toast('Nenhum produto no catálogo.');
+    var ov = document.createElement('div');
+    ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px';
+    ov.innerHTML = '<div style="background:var(--p1);border:1px solid var(--bd);border-radius:var(--r3);padding:26px;max-width:480px;width:100%">' +
+      '<h2 style="margin:0 0 6px;font-size:18px;color:var(--ac)">➕ Acrescentar produto no kit #' + kitId + '</h2>' +
+      '<div style="font-size:12px;color:var(--t3);margin-bottom:14px">Para ' + esc(d.reseller.name) + ', que está com o kit na rua. Sai do seu estoque e entra na mão dela — não é despesa, é mercadoria. O preço é o do catálogo dela.</div>' +
+      '<div class="ig"><label style="font-size:11px;color:var(--t3)">PRODUTO</label><select id="agProd" style="width:100%">' +
+        '<option value="">-- escolha --</option>' + ps.map(function(p){
+          var lv = (p.available_balance != null ? p.available_balance : (p.available_stock != null ? p.available_stock : '?'));
+          return '<option value="' + p.id + '" data-livres="' + lv + '" data-preco="' + (p.ideal_price_cents || p.min_price_cents || 0) + '">' +
+            esc(p.name) + ' · ' + lv + ' livre(s) · R$ ' + ((p.ideal_price_cents || p.min_price_cents || 0)/100).toFixed(2) + '</option>';
+        }).join('') + '</select></div>' +
+      '<div class="ig"><label style="font-size:11px;color:var(--t3)">QUANTIDADE</label><input id="agQtd" type="number" min="1" value="1" style="width:100%" /></div>' +
+      '<div id="agAviso" style="font-size:11.5px;color:#ffa500;min-height:16px;margin:4px 0"></div>' +
+      '<div class="ig"><label style="font-size:11px;color:var(--t3)">MOTIVO (opcional)</label><input id="agNote" placeholder="ex: reposição pedida em mãos dia 23/12" style="width:100%" /></div>' +
+      '<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:14px">' +
+        '<button id="agCancel" style="background:var(--p2);color:var(--t1);border:1px solid var(--bds);border-radius:var(--r1);padding:10px 20px;cursor:pointer">Cancelar</button>' +
+        '<button id="agGo" style="background:var(--ag);color:var(--bg);border:none;border-radius:var(--r1);padding:10px 20px;font-weight:600;cursor:pointer">Acrescentar</button>' +
+      '</div></div>';
+    document.body.appendChild(ov);
+    var sel = ov.querySelector('#agProd'), qtd = ov.querySelector('#agQtd'), aviso = ov.querySelector('#agAviso');
+    function checar(){
+      var o = sel.options[sel.selectedIndex]; var livres = o ? parseInt(o.getAttribute('data-livres'), 10) : NaN;
+      var q = parseInt(qtd.value, 10) || 0;
+      if (!isNaN(livres) && q > livres) aviso.textContent = '⚠ Você só tem ' + livres + ' unidade(s) livre(s) desse produto na estante.';
+      else if (o && o.value && q > 0) { var pre = parseInt(o.getAttribute('data-preco'), 10) || 0; aviso.textContent = 'Vai somar ' + fmt(pre * q) + ' em produto na mão dela.'; }
+      else aviso.textContent = '';
+    }
+    sel.onchange = checar; qtd.oninput = checar;
+    ov.querySelector('#agCancel').onclick = function(){ ov.remove(); };
+    ov.addEventListener('click', function(e){ if (e.target === ov) ov.remove(); });
+    ov.querySelector('#agGo').onclick = async function(){
+      var pid = parseInt(sel.value, 10), q = parseInt(qtd.value, 10);
+      if (!pid) return toast('Escolha o produto.'); if (!q || q < 1) return toast('Quantidade inválida.');
+      var btn = ov.querySelector('#agGo'); btn.disabled = true; btn.textContent = 'Acrescentando...';
+      try {
+        var out = await api('/api/kits/' + kitId + '/add-item', { method: 'POST', body: JSON.stringify({ product_id: pid, quantity: q, note: ov.querySelector('#agNote').value.trim() || null }) });
+        ov.remove(); toast((out && out.message) || 'Acrescentado ✅', 'ok');
+        GIRLS.data = null; await loadGirlProfile(GIRLS.sel);
+        var l = await api('/api/admin/reseller-profiles'); GIRLS.list = l.profiles || []; drawGirls();
+      } catch (e) { btn.disabled = false; btn.textContent = 'Acrescentar'; toast('Não acrescentei: ' + e.message); }
+    };
+  }).catch(function(e){ toast('Erro: ' + e.message); });
 }
 
 // 🔄 transferir N unidades de um produto do kit `fromKitId` para o kit aberto de outra menina

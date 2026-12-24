@@ -212,3 +212,59 @@ test('✏️ a CEO corrige o cadastro dela (nome, telefone, bairro, comissão, s
   const branco = await request('PUT', `/api/resellers/${A.rid}`, { token: CEO, body: { name: '   ' } });
   assert.equal(branco.status, 400, 'não deixa apagar o nome');
 });
+test('➕ acrescentar produto num kit JÁ EM ANDAMENTO: baixa da minha estante, entra na mão dela', async () => {
+  const cid = girl(null, 'Cida Reposição');
+  const kit = openKit(cid, '2026-12-01 10:00:00');
+  const pid = product('Bolinha Reposição', 1900, 600);
+  db.prepare("INSERT INTO stock_movements (product_id, type, quantity, balance_after, reason, created_by) VALUES (?, 'entrada_compra', 4, 4, 'compra', NULL)").run(pid);
+  line(kit, pid, 2, 1900);
+
+  const r = await request('POST', `/api/kits/${kit}/add-item`, { token: CEO, body: { product_id: pid, quantity: 2, note: 'veio buscar hoje' } });
+  assert.equal(r.status, 200, 'rota de acréscimo aceita: ' + JSON.stringify(r.body));
+  const it = itemRow(kit, pid);
+  assert.equal(it.quantity_available, 4, 'ela tinha 2 na mão, ficou com 4');
+  assert.equal(it.quantity_delivered, 4, 'o total entregue do kit sobe junto');
+  assert.equal(db.prepare('SELECT COALESCE(SUM(quantity),0) b FROM stock_movements WHERE product_id = ?').get(pid).b, 2, 'a estante da empresa baixou de 4 para 2');
+  const mv = db.prepare("SELECT * FROM stock_movements WHERE product_id = ? AND type = 'entrega_kit' ORDER BY id DESC").get(pid);
+  assert.ok(mv, 'movimento de saída registrado');
+  assert.equal(mv.quantity, -2);
+  assert.match(mv.reason, /Acréscimo à entrega do kit #\d+ — veio buscar hoje/);
+
+  const prof = (await get(`/api/admin/reseller-profile/${cid}`, CEO)).body;
+  assert.equal(prof.open_kit.summary.un, 4, 'o perfil mostra as 4 unidades na mão dela');
+  assert.equal(prof.open_kit.summary.value_cents, 7600, 'valor na mão = 4 x R$19,00');
+
+  // e não deixa acrescentar o que eu não tenho
+  const mais = await request('POST', `/api/kits/${kit}/add-item`, { token: CEO, body: { product_id: pid, quantity: 5 } });
+  assert.equal(mais.status, 400, 'sem estoque não entra');
+  assert.match(mais.body.error, /Estoque insuficiente/, 'diz que falta estoque: ' + mais.body.error);
+});
+
+test('🗑 cobrança que a CEO DISPENSOU não volta a aparecer como dívida (o erro dos R$116,03)', async () => {
+  const rid = girl(null, 'Devedora Exemplo');
+  const kit = openKit(rid, '2026-12-10 10:00:00');
+  const pid = product('Gel Dispensado', 3000, 1000);
+  const old = db.prepare("INSERT INTO kits (reseller_id, cycle_number, status, delivered_at, closed_at, created_at) VALUES (?, 1, 'encerrado', '2026-09-01 10:00:00', '2026-10-01 10:00:00', '2026-09-01 10:00:00')").run(rid).lastInsertRowid;
+  db.prepare(`INSERT INTO kit_closures (kit_id, total_sold_confirmed_cents, total_commission_cents, total_due_to_sexs_cents,
+      cost_of_goods_sold_cents, gross_profit_cents, created_at) VALUES (?,?,?,?,?,?,datetime('2026-10-01 10:00:00'))`)
+    .run(old, 40000, 10000, 30000, 12000, 28000);
+
+  const antes = (await get('/api/admin/reseller-profiles', CEO)).body.profiles.find((p) => p.reseller_id === rid);
+  assert.equal(antes.due_open_cents, 30000, 'enquanto ninguém decide, a dívida aparece');
+
+  const dis = await request('POST', '/api/financial/cash-ledger/settlements/dismiss', { token: CEO, body: { kit_id: old, reason: 'ciclo anterior — controle recomeça em dezembro' } });
+  assert.equal(dis.status, 200, JSON.stringify(dis.body));
+
+  const depois = (await get('/api/admin/reseller-profiles', CEO)).body.profiles.find((p) => p.reseller_id === rid);
+  assert.equal(depois.due_open_cents, 0, 'dispensou → sumiu do "em aberto" do perfil');
+  assert.equal(depois.dismissed_cents, 30000, 'mas continua visível como dispensado (não é dinheiro esquecido)');
+  assert.equal(depois.dismissed_n, 1);
+  const det = (await get(`/api/admin/reseller-profile/${rid}`, CEO)).body;
+  assert.equal(det.history[0].open_cents, 0, 'no histórico a linha não é mais dívida');
+  assert.match(det.history[0].dismissed_reason, /controle recomeça em dezembro/, 'o motivo fica guardado com a linha');
+
+  // e se ela desistir da dispensa, a dívida volta a ser cobrada nos dois lugares
+  await request('POST', '/api/financial/cash-ledger/settlements/undismiss', { token: CEO, body: { kit_id: old } });
+  const deVolta = (await get('/api/admin/reseller-profiles', CEO)).body.profiles.find((p) => p.reseller_id === rid);
+  assert.equal(deVolta.due_open_cents, 30000, 'desfeita a dispensa, a cobrança volta');
+});

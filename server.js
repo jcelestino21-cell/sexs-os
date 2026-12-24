@@ -4943,12 +4943,21 @@ router.get('/api/admin/reseller-profiles', requireAuth((req, res) => {
       const kit = resellerOpenKit(g.id);
       const st = kit ? kitStockSummary(kit.id) : null;
       const nClosed = db.prepare('SELECT COUNT(*) n FROM kit_closures kc JOIN kits k ON k.id = kc.kit_id WHERE k.reseller_id = ?').get(g.id).n;
+      // ⚠️ "em aberto" tem que ser o MESMO número que o 📒 caderno mostra: cobrança que a CEO
+      // dispensou (settlement_dismissals) não volta a aparecer aqui — foi o erro que a CEO pegou
+      // em 23/12: os R$116,03 do kit #32 da Maira estavam dispensados desde 03/12.
       const openDue = db.prepare(`SELECT COALESCE(SUM(kc.total_due_to_sexs_cents),0) d,
             COALESCE(SUM((SELECT COALESCE(SUM(rp.amount_cents),0) FROM receivable_payments rp WHERE rp.kit_id = kc.kit_id)),0) p
-          FROM kit_closures kc JOIN kits k ON k.id = kc.kit_id WHERE k.reseller_id = ?`).get(g.id);
+          FROM kit_closures kc JOIN kits k ON k.id = kc.kit_id
+          WHERE k.reseller_id = ? AND kc.kit_id NOT IN (SELECT kit_id FROM settlement_dismissals)`).get(g.id);
+      const dispensado = db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(kc.total_due_to_sexs_cents -
+            (SELECT COALESCE(SUM(rp3.amount_cents),0) FROM receivable_payments rp3 WHERE rp3.kit_id = kc.kit_id)),0) d
+          FROM settlement_dismissals ds JOIN kit_closures kc ON kc.kit_id = ds.kit_id JOIN kits k2 ON k2.id = kc.kit_id
+          WHERE k2.reseller_id = ?`).get(g.id);
       return { reseller_id: g.id, name: g.name, status: g.status, phone: g.phone, commission_pct: g.commission_pct,
         bairro: g.bairro, since: g.created_at, last_sale_at: when[g.id] || null, closures: nClosed,
         due_total_cents: openDue.d, paid_total_cents: openDue.p, due_open_cents: Math.max(0, openDue.d - openDue.p),
+        dismissed_cents: Math.max(0, dispensado.d), dismissed_n: dispensado.n,
         kit_id: kit ? kit.id : null, kit_status: kit ? kit.status : null, kit_delivered_at: kit ? kit.delivered_at : null,
         kit_fecha_em: kit ? fecharEmMes(kit.delivered_at || kit.created_at) : null,
         units_in_hand: st ? st.un : 0, value_in_hand_cents: st ? st.value_cents : 0, sold_in_kit_cents: st ? st.sold_cents : 0,
@@ -4971,9 +4980,11 @@ router.get('/api/admin/reseller-profile/:id', requireAuth((req, res, params) => 
         FROM kit_items ki JOIN products p ON p.id = ki.product_id WHERE ki.kit_id = ? ORDER BY p.name`).all(open.id) : [];
     const history = db.prepare(`SELECT k.id kit_id, k.cycle_number, kc.created_at closed_at, kc.total_sold_confirmed_cents,
         kc.total_commission_cents, kc.total_due_to_sexs_cents, kc.cost_of_goods_sold_cents, kc.gross_profit_cents,
-        (SELECT COALESCE(SUM(amount_cents),0) FROM receivable_payments rp WHERE rp.kit_id = k.id) paid_cents
+        (SELECT COALESCE(SUM(amount_cents),0) FROM receivable_payments rp WHERE rp.kit_id = k.id) paid_cents,
+        (SELECT d.reason FROM settlement_dismissals d WHERE d.kit_id = k.id) dismissed_reason,
+        (SELECT d.created_at FROM settlement_dismissals d WHERE d.kit_id = k.id) dismissed_at
       FROM kit_closures kc JOIN kits k ON k.id = kc.kit_id WHERE k.reseller_id = ? ORDER BY kc.id DESC`).all(g.id)
-      .map((h) => ({ ...h, open_cents: Math.max(0, h.total_due_to_sexs_cents - h.paid_cents) }));
+      .map((h) => ({ ...h, open_cents: h.dismissed_reason ? 0 : Math.max(0, h.total_due_to_sexs_cents - h.paid_cents) }));
     sendJson(res, 200, {
       reseller: g, portal_username: portal ? portal.username : null,
       kits: kits.map((k) => ({ ...k, fecha_em: fecharEmMes(k.delivered_at || k.created_at), stock: kitStockSummary(k.id) })),

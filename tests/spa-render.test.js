@@ -323,7 +323,7 @@ function girlsSandbox(opts) {
 }
 
 function girlsBundle() {
-  const names = ['renderGirls', 'loadGirlProfile', 'pickGirl', 'girlHeadHtml', 'girlCardHtml', 'girlProfileHtml', 'drawGirls'];
+  const names = ['renderGirls', 'loadGirlProfile', 'pickGirl', 'girlHeadHtml', 'girlCardHtml', 'girlProfileHtml', 'drawGirls', 'addGirlItem'];
   let src = html.slice(html.indexOf('var GIRLS ='), html.indexOf(';', html.indexOf('var GIRLS =')) + 1) + '\n';
   for (const n of names) {
     const m = html.match(new RegExp(`(?:async )?function ${n}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}`));
@@ -406,4 +406,37 @@ test('🧑‍🤝‍🧑 menina sem kit aberto recebe o aviso e não ganha botã
   assert.ok(out.includes('não tem kit na rua'), 'explica por que não dá para trocar');
   assert.ok(!out.includes('Transferir produto pra outra'), 'sem botão de troca');
   assert.ok(out.includes('sem usuário criado'), 'diz se o portal dela nem existe');
+});
+test('🧑‍🤝‍🧑 card diz "nada em aberto ✓" quando a cobrança foi dispensada, e histórico mostra o motivo', async () => {
+  const sb = girlsSandbox({
+    apiMap: {
+      '/api/admin/reseller-profiles': { profiles: [
+        { reseller_id: 8, name: 'Maira', status: 'ativa', kit_id: 47, kit_status: 'entregue', kit_fecha_em: '2027-01',
+          units_in_hand: 22, value_in_hand_cents: 26559, sold_in_kit_cents: 2475, informed_in_kit_cents: 18696,
+          due_open_cents: 0, dismissed_cents: 11603, dismissed_n: 1, last_sale_at: '2026-12-23 16:50:00', commission_pct: 0.25 },
+        { reseller_id: 2, name: 'Flávia', status: 'ativa', kit_id: 39, kit_status: 'entregue', kit_fecha_em: '2026-12',
+          units_in_hand: 31, value_in_hand_cents: 36353, sold_in_kit_cents: 0, informed_in_kit_cents: 0,
+          due_open_cents: 1856, dismissed_cents: 19775, dismissed_n: 2, last_sale_at: null, commission_pct: 0.3 },
+      ] },
+      '/api/admin/reseller-profile/8': {
+        reseller: { id: 8, name: 'Maira', status: 'ativa', phone: null, bairro: null, address: null, commission_pct: 0.25, created_at: '2026-08-10 10:00:00' },
+        portal_username: 'maira',
+        open_kit: { id: 47, cycle_number: 5, status: 'entregue', delivered_at: '2026-12-22 18:32:24', fecha_em: '2027-01', summary: { un: 22, value_cents: 26559, sold_cents: 2475, pending_un: 12, informed_cents: 18696, returned_un: 0, kept_un: 0 } },
+        items: [{ product_id: 11, product_name: 'Papermint Lâminas Refrescantes', quantity_available: 0, quantity_confirmed_sold: 0, quantity_pending_closure: 1, quantity_returned: 0, quantity_kept_by_reseller: 0, unit_sale_price_cents: 750 }],
+        history: [{ kit_id: 32, cycle_number: 1, closed_at: '2026-10-01 10:00:00', total_sold_confirmed_cents: 15471, paid_cents: 0, open_cents: 0,
+          dismissed_reason: 'ciclo anterior — CEO 03/12: controle recomeça no ciclo de dezembro', dismissed_at: '2026-12-03 20:00:00' }],
+        candidates: [],
+      },
+    },
+  });
+  vm.runInContext(girlsBundle() + "\nGIRLS.sel = 8;\nrenderGirls();", sb);
+  await new Promise((r) => setTimeout(r, 60));
+  const out = sb.els['#v-girls'].innerHTML;
+  assert.ok(out.includes('nada em aberto ✓'), 'Maira não é mais cobrada de nada');
+  assert.ok(out.includes('116.03 dispensado'), 'mas mostra que R$116,03 foi dispensado, não esquecido');
+  assert.ok(out.includes('deve R$ 18.56'), 'a Flávia continua cobrada do que está vivo no caderno');
+  assert.ok(out.includes('dispensada ✓'), 'a linha do histórico não vira dívida');
+  assert.ok(out.includes('você marcou como não devido'), 'o motivo da dispensa fica visível');
+  assert.ok(out.includes('Acrescentar produto'), 'botão de acrescentar produto no kit em andamento');
+  assert.ok(!out.includes('🔄 mover'), 'produto sem unidade na mão não ganha botão de mover');
 });
